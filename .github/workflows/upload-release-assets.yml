@@ -51,24 +51,25 @@ jobs:
         run: |
           win="artifacts/Windows-x64/Momo-Notes-$VERSION-Setup-x64.exe"
           linux_manifest="artifacts/Ubuntu-x64/latest-linux.yml"
-          linux_name="$(awk '/^path:/{print $2; exit}' "$linux_manifest")"
-          [[ "$linux_name" =~ ^Momo-Notes-[0-9.]+-linux-[a-zA-Z0-9_]+\.AppImage$ ]]
-          linux="artifacts/Ubuntu-x64/$linux_name"
+          linux="artifacts/Ubuntu-x64/Momo-Notes-$VERSION-linux-x86_64.AppImage"
+          deb="artifacts/Ubuntu-x64/Momo-Notes-$VERSION-Ubuntu-22.04-amd64.deb"
           verify() {
-            local file="$1" manifest="$2" expected actual
-            expected="$(awk '/^[[:space:]]*sha512:/{print $2; exit}' "$manifest")"
-            actual="$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
-            grep -Fx "version: $VERSION" "$manifest"
-            grep -F "$(basename "$file")" "$manifest"
-            [[ -n "$expected" && "$expected" == "$actual" ]]
+            ruby -ryaml -rdigest -e '
+              file, manifest, version = ARGV
+              info = YAML.safe_load_file(manifest)
+              abort "Unexpected version" unless info.fetch("version") == version
+              entry = info.fetch("files").find { |item| item.fetch("url") == File.basename(file) }
+              abort "Hash mismatch for #{file}" unless entry && entry.fetch("sha512") == Digest::SHA512.file(file).base64digest
+            ' "$1" "$2" "$VERSION"
           }
           verify "$win" artifacts/Windows-x64/latest.yml
           verify "$linux" "$linux_manifest"
+          verify "$deb" "$linux_manifest"
           cp artifacts/Android/app-release.apk "Momo-Notes-$VERSION-Android.apk"
           cp artifacts/iOS-simulator/Momo-Notes-iOS-Simulator.zip "Momo-Notes-$VERSION-iOS-Simulator.zip"
           gh release upload "v$VERSION" --clobber \
             "$win" "$win.blockmap" artifacts/Windows-x64/latest.yml \
-            "$linux" "$linux_manifest" \
+            "$linux" "$deb" "$linux_manifest" \
             "artifacts/macOS-arm64/Momo-Notes-$VERSION-mac-arm64.dmg" \
             "artifacts/macOS-x64/Momo-Notes-$VERSION-mac-x64.dmg" \
             "Momo-Notes-$VERSION-Android.apk" "Momo-Notes-$VERSION-iOS-Simulator.zip"

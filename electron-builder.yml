@@ -26,8 +26,11 @@ mac:
 linux:
   icon: build/icon.png
   category: Office
-  target: [AppImage]
+  target: [AppImage, deb]
   artifactName: Momo-Notes-${version}-linux-${arch}.${ext}
+deb:
+  maintainer: SDUM-Liu <200909198+SDUM-Liu@users.noreply.github.com>
+  artifactName: Momo-Notes-${version}-Ubuntu-22.04-amd64.deb
 nsis:
   oneClick: false
   perMachine: false

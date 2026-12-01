@@ -7,6 +7,7 @@ const versionPattern = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/
 const channels = {
   win: { platform: 'win32-x64', manifest: 'latest.yml' },
   linux: { platform: 'linux-x64', manifest: 'latest-linux.yml' },
+  'linux-deb': { platform: 'linux-deb-x64', manifest: 'latest-linux.yml' },
   android: { platform: 'android' },
 }
 
@@ -18,6 +19,7 @@ export function verifyUpdate(channel, value) {
   const names = {
     win: [prefix + '-Setup-x64.exe'],
     linux: [prefix + '-linux-x86_64.AppImage'],
+    'linux-deb': [prefix + '-Ubuntu-22.04-amd64.deb'],
     android: [prefix + '-Android.apk'],
   }
   if (!names[channel].includes(value.name) || (channel !== 'android' && !/^[A-Za-z0-9+/]{86}==$/.test(value.sha512))) {

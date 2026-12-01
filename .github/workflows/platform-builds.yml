@@ -23,9 +23,10 @@ jobs:
               release/*.exe.blockmap
               release/latest.yml
           - name: Ubuntu-x64
-            runner: ubuntu-24.04
+            runner: ubuntu-22.04
             command: npm run dist:linux
             files: |
+              release/*.deb
               release/*.AppImage
               release/latest-linux.yml
           - name: macOS-arm64
@@ -76,6 +77,14 @@ jobs:
       - run: ${{ matrix.command }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Install and launch release packages on Ubuntu 22.04
+        if: matrix.name == 'Ubuntu-x64'
+        run: |
+          . /etc/os-release
+          test "$VERSION_ID" = "22.04"
+          sudo apt-get update -qq
+          sudo apt-get install -y libfuse2 ./release/*.deb
+          MOMO_PLAYWRIGHT="$RUNNER_TEMP/momo-test/node_modules/playwright" xvfb-run -a dbus-run-session -- node tests/ubuntu-packages.cjs /usr/bin/momo-notes ./release/*.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}

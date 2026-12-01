@@ -4,6 +4,7 @@ const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { Readable, Transform } = require('node:stream')
 const { pipeline } = require('node:stream/promises')
+const { isDebInstall } = require('./updates.cjs')
 const { findInstaller, installerCatalog } = require('../shared/installers.mjs')
 
 async function storeFile(source, folder, name) {
@@ -28,7 +29,7 @@ function createInstallerDownloads(onProgress) {
     if (!response.ok) throw new Error(response.status === 403 || response.status === 429
       ? 'GitHub 暂时限制了版本查询，请稍后重试' : '无法读取 GitHub 版本列表，请检查网络')
     return response.json()
-  }, process.platform + '-' + arch)
+  }, isDebInstall() ? 'linux-deb-' + arch : process.platform + '-' + arch)
   const downloadsDirectory = () => app.getPath('downloads')
   let controller
 
@@ -66,7 +67,7 @@ function createInstallerDownloads(onProgress) {
       if (bytes !== asset.size || (asset.sha256 && hash.digest('hex') !== asset.sha256)) {
         throw new Error('安装包校验失败，请重新下载')
       }
-      if (process.platform === 'linux' && asset.platform.startsWith('linux-')) {
+      if (process.platform === 'linux' && asset.name.endsWith('.AppImage')) {
         await fs.promises.chmod(temporary, 0o755)
       }
       if (process.platform === 'win32') {

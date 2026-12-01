@@ -1,14 +1,25 @@
 const { app } = require('electron')
-const { existsSync } = require('node:fs')
+const { existsSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { createUpdateFeed } = require('./update-feed.cjs')
 
+function isDebInstall() {
+  if (!app.isPackaged || process.platform !== 'linux' || process.env.APPIMAGE) return false
+  const identity = join(process.resourcesPath, 'package-type')
+  return existsSync(identity) && readFileSync(identity, 'utf8').trim() === 'deb'
+}
+
 function createUpdates(onChange, send) {
-  const supported = app.isPackaged && (process.platform !== 'linux' || Boolean(process.env.APPIMAGE))
+  const deb = isDebInstall()
+  const supported = app.isPackaged && (process.platform !== 'linux' || Boolean(process.env.APPIMAGE) || deb)
     && existsSync(join(process.resourcesPath, 'app-update.yml'))
   let state = { status: supported ? 'idle' : 'unavailable', version: app.getVersion() }
-  const updater = supported ? require('electron-updater').autoUpdater : null
-  const channel = process.platform === 'win32' ? 'win' : process.platform === 'linux' ? 'linux' : null
+  let updater = null
+  if (supported) {
+    const updates = require('electron-updater')
+    updater = process.platform === 'linux' && process.env.APPIMAGE ? new updates.AppImageUpdater() : updates.autoUpdater
+  }
+  const channel = process.platform === 'win32' ? 'win' : deb ? 'linux-deb' : process.platform === 'linux' ? 'linux' : null
   const feed = channel ? createUpdateFeed(send, channel) : null
   let startupTimer, interval, source = '', generation = 0, automatic = false, activeCheck, activeDownload, checkedToken, downloadToken
 
@@ -137,4 +148,4 @@ function createUpdates(onChange, send) {
   }
 }
 
-module.exports = { createUpdates }
+module.exports = { createUpdates, isDebInstall }

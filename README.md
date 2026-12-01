@@ -6,7 +6,7 @@
 
 ## 安装
 
-在 [GitHub Releases](https://github.com/SDUM-Liu/momo-notes/releases) 下载对应平台的包。Windows 安装程序未签名。Ubuntu 版为 x64 AppImage，贴边和窗口定位使用 X11 或 XWayland。
+在 [GitHub Releases](https://github.com/SDUM-Liu/momo-notes/releases) 下载对应平台的包。Windows 安装程序未签名。Ubuntu 22.04 LTS 的 Intel / AMD 64 位电脑推荐下载以 `-Ubuntu-22.04-amd64.deb` 结尾的安装包。在下载目录运行 `sudo apt install ./Momo-Notes-9.0.1-Ubuntu-22.04-amd64.deb`，然后从应用菜单打开 Momo Notes。也提供便携版 AppImage，首次使用时需赋予执行权限，若提示缺少 FUSE，可安装 `libfuse2`。贴边和窗口定位使用 X11 或 XWayland。
 
 跨平台构建可在 [GitHub Actions](https://github.com/SDUM-Liu/momo-notes/actions) 下载。macOS 预览包未签名或公证，iOS 构建用于模拟器。Android 从 0.5.4 起发布单个 `Momo-Notes-版本-Android.apk`，应用名为「桃桃便签」。后续使用同一发布证书签名的版本可覆盖安装并保留便签和设置。之前安装过旧签名版本的用户，首次切换前请先在「设备同步」确认便签已同步到主机，并保存本机未合并的草稿。
 
@@ -14,7 +14,7 @@
 
 桌面版的「设置 → 应用更新 → 下载其他版本」默认选中本机平台可用的最新正式版。可以更换平台和版本。下载完成后会打开系统下载目录。同名文件会保留。
 
-Windows 安装版和 Ubuntu AppImage 启动后会检查 GitHub Releases，有新版时设置图标会显示提示点。也可以在「设置 → 应用更新」手动检查、下载，再点击「安装并重启」。可启用「后台下载，退出时自动安装」，编辑时不会被强制重启。升级沿用原有的便签和设置。正式签名的 macOS 版可沿用应用内更新，未签名预览版通过重新下载安装包更新。
+Windows 安装版、Ubuntu DEB 和 AppImage 启动后会检查 GitHub Releases，有新版时设置图标会显示提示点。也可以在「设置 → 应用更新」手动检查、下载，再点击「安装并重启」。可启用「后台下载，退出时自动安装」，编辑时不会被强制重启。升级沿用原有的便签和设置。正式签名的 macOS 版可沿用应用内更新，未签名预览版通过重新下载安装包更新。
 
 Android 在「设置 → 应用更新」点「检查更新」，发现新版会在应用里下载并验证 APK，完成后自动打开系统安装界面。首次使用可能需要允许桃桃便签安装应用，之后在系统界面确认更新。iOS 当前发布的是模拟器构建，真机更新需要已签名的分发渠道。
 

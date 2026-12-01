@@ -1,6 +1,6 @@
 {
   "name": "momo-notes",
-  "version": "0.8.19",
+  "version": "9.0.1",
   "description": "A desktop and mobile companion for daily notes and checklists",
   "main": "desktop/main.cjs",
   "scripts": {
@@ -8,7 +8,7 @@
     "build:tcp-probe": "node build/tcp-probe.cjs",
     "build": "vite build",
     "dist": "npm run build && electron-builder --win nsis --x64 --publish never",
-    "dist:linux": "npm run build && electron-builder --linux AppImage --x64 --publish never",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb --x64 --publish never",
     "dist:mac": "npm run build && electron-builder --mac dmg zip --publish never",
     "dist:mac:preview": "npm run build && electron-builder --mac dmg zip --config build/unsigned-mac.cjs --publish never",
     "mobile:sync": "npm run build && cap sync"
