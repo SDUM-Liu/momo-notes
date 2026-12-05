@@ -1,5 +1,5 @@
 export const defaultSettings = {
-  alwaysOnTop: true, openAtLogin: false, snap: true, edgeImage: '',
+  alwaysOnTop: true, openAtLogin: false, snap: true, edgeOpacity: 30, edgeImage: '',
   baseUrl: '', model: '', proxyPort: '', key: '', autoInstallUpdates: false,
 }
 

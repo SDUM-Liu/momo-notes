@@ -111,6 +111,48 @@ def floating_note(items):
     return len(items) == 1 and 'NOT_FOCUSABLE' not in items[0]
 
 
+def check_docked_landscape():
+    shell('input', 'keyevent', 'KEYCODE_HOME')
+    pet = lambda: next((w for w in windows() if 'NOT_FOCUSABLE' in w), '')
+    left, top, right, bottom = frame_of(wait_for(pet, bool, 'Missing pet'))
+    x, y = (left + right) // 2, (top + bottom) // 2
+    shell('input', 'swipe', str(x), str(y), '6', str(y), '500')
+    def docked():
+        w = pet()
+        if not w:
+            return None
+        box = frame_of(w)
+        return box if box[0] <= 6 and box[2] - box[0] < right - left else None
+    box = wait_for(docked, bool, 'Dragging to the edge did not enter compact mode')
+    shell('input', 'tap', str((box[0] + box[2]) // 2), str((box[1] + box[3]) // 2))
+    wait_for(windows, floating_note, 'Docked pet did not open the editor')
+    rotation = shell('settings', 'get', 'system', 'user_rotation').strip()
+    automatic = shell('settings', 'get', 'system', 'accelerometer_rotation').strip()
+    try:
+        shell('settings', 'put', 'system', 'accelerometer_rotation', '0')
+        shell('settings', 'put', 'system', 'user_rotation', '1')
+        def landscape():
+            result = re.search(r'cur=(\d+)x(\d+)', shell('dumpsys','window','displays'))
+            return result and int(result[1]) > int(result[2])
+        wait_for(landscape, bool, 'Display did not rotate')
+        for attempt in range(2):
+            if attempt:
+                box = frame_of(wait_for(pet, bool, 'Missing landscape pet'))
+                shell('input', 'tap', str((box[0] + box[2]) // 2), str((box[1] + box[3]) // 2))
+            note = wait_for(windows, floating_note, 'Missing landscape note')
+            l, t, r, b = frame_of(note[0])
+            density = int(re.findall(r'density:\s*(\d+)', shell('wm', 'density'))[-1]) / 160
+            shell('input', 'tap', str(r - round(30 * density)), str(t + round(23 * density)))
+            wait_for(pet, bool, 'Landscape perched pet did not close the editor')
+        print('PASS mobile edge docking and native pet close after rotation and landscape opening')
+    finally:
+        for k,v in [('user_rotation',rotation),('accelerometer_rotation',automatic)]:
+            if v == 'null':
+                shell('settings','delete','system',k)
+            else:
+                shell('settings','put','system',k,v)
+
+
 def main(apk):
     shell('wm', 'size', '1080x2160')
     shell('wm', 'density', '420')
@@ -157,6 +199,7 @@ def main(apk):
     check_status_bar()
     print('PASS Android status bar stays visible and above the note toolbar on launch and after closing the overlay')
     print('PASS the pet opens a movable, resizable system overlay and both changes survive reopening')
+    check_docked_landscape()
 
 
 if __name__ == '__main__':

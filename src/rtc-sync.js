@@ -228,7 +228,7 @@ export function hostSyncLink(config, exchange, onStatus) {
   }
 }
 
-async function clientLink(connection, route, disconnected) {
+async function clientLink(connection, route, disconnected, relayOnly = false) {
   const token = 'join.' + joinToken(connection.key)
   const pending = new Map()
   let peer, pc, channel, link, stopped = false
@@ -255,7 +255,7 @@ async function clientLink(connection, route, disconnected) {
     }
   }, close)
   try { peer = await link.ready } catch (error) { close(); throw error }
-  if (globalThis.RTCPeerConnection) {
+  if (!relayOnly && globalThis.RTCPeerConnection) {
     void (async () => {
       pc = new RTCPeerConnection({ iceServers })
       channel = pc.createDataChannel('momo-sync')
@@ -269,16 +269,16 @@ async function clientLink(connection, route, disconnected) {
   return {
     close,
     available: () => !stopped && link.available(),
-    async exchange(message) {
+    async exchange(message, { forceRelay = false, deadline = 65000 } = {}) {
       if (stopped) throw offline()
       const id = transferId()
-      const useDirect = channel?.readyState === 'open'
+      const useDirect = !forceRelay && channel?.readyState === 'open'
       const send = useDirect ? packet => channel.send(packet) : packet => link.send('data', packet)
       const buffered = useDirect ? () => channel.bufferedAmount : link.buffered
       let timeout
       const response = new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject })
-        timeout = setTimeout(() => reject(new Error('主机没有接受请求，请检查配对码或重试连接')), 65000)
+        timeout = setTimeout(() => reject(new Error('主机没有接受请求，请检查配对码或重试连接')), deadline)
       })
       try { return (await Promise.all([response, sendWire(id, message, send, buffered)]))[0] }
       finally { clearTimeout(timeout); pending.delete(id) }
@@ -296,11 +296,11 @@ const diagnosisMessage = {
 
 export function mobileSyncLink(disconnected = () => {}, diagnose) {
   const links = new Map()
-  async function connect(connection) {
+  async function connect(connection, temporary = false) {
     const routes = [{ relay: connection.relay, room: connection.room }]
     if (connection.fallback) routes.push({ relay: connection.fallback, room: connection.backupRoom })
     for (const route of routes) {
-      try { return await clientLink(connection, route, disconnected) } catch {}
+      try { return await clientLink(connection, route, temporary ? () => {} : disconnected, temporary) } catch {}
     }
     if (!diagnose) throw offline()
     const token = 'join.' + joinToken(connection.key)
@@ -309,10 +309,18 @@ export function mobileSyncLink(disconnected = () => {}, diagnose) {
     throw message ? new Error(diagnosisMessage[message]) : offline()
   }
   return {
-    async exchange(connection, message) {
+    async exchange(connection, message, options) {
+      if (options?.fresh) {
+        const link = await connect(connection, true)
+        try { return await link.exchange(message, options) } finally { link.close() }
+      }
       const id = JSON.stringify([connection.relay, connection.fallback, connection.room, connection.backupRoom, connection.key])
       let ready = links.get(id)
-      if (!ready || !(await ready).available()) {
+      if (ready && !(await ready).available()) {
+        if (links.get(id) === ready) links.delete(id)
+        ready = links.get(id)
+      }
+      if (!ready) {
         ready = connect(connection)
         links.set(id, ready)
         void ready.catch(() => { if (links.get(id) === ready) links.delete(id) })
@@ -324,7 +332,7 @@ export function mobileSyncLink(disconnected = () => {}, diagnose) {
           void old.then(link => link.close()).catch(() => {})
         }
       }
-      return (await ready).exchange(message)
+      return (await ready).exchange(message, options)
     },
     close() {
       for (const ready of links.values()) void ready.then(link => link.close()).catch(() => {})

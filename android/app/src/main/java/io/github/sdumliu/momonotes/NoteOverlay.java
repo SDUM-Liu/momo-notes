@@ -64,6 +64,7 @@ final class NoteOverlay {
             parent.removeView(editor);
             window.addView(editor, new FrameLayout.LayoutParams(-1, -1));
             addHandle();
+            addPerchedPet();
             addResizeHandle();
             windows.addView(window, position);
             setFloating(true);
@@ -134,6 +135,28 @@ final class NoteOverlay {
         window.addView(handle, gripArea);
     }
 
+    private void addPerchedPet() {
+        android.widget.ImageButton button = new android.widget.ImageButton(context);
+        button.setBackgroundColor(Color.TRANSPARENT);
+        button.setPadding(0, 0, 0, 0);
+        button.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        button.setImageResource(R.drawable.momo_perch);
+        button.setContentDescription("桃桃桌宠，返回或收起便签");
+        button.setOnClickListener(v -> {
+            WebView editor = webView;
+            if (editor == null) return;
+            editor.evaluateJavascript("(function(){var b=document.getElementById('mascot');"
+                + "if(!b || document.body.dataset.mode!=='note')return false;b.click();return true})()", handled -> {
+                    if (editor == webView && !"true".equals(handled)) PetOverlayService.dismissNote();
+                });
+        });
+        button.setOnTouchListener(PetOverlayService.dragWindow(windows, window, position, () ->
+            preferences.edit().putInt("note-x", position.x).putInt("note-y", position.y).apply()));
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
+        params.rightMargin = dp(6);
+        window.addView(button, params);
+    }
+
     private void addResizeHandle() {
         View handle = new View(context) {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -190,6 +213,7 @@ final class NoteOverlay {
 
     private void setFloating(boolean active) {
         webView.evaluateJavascript("document.documentElement.dataset.momoFloating = '" + active + "';"
+            + "document.documentElement.dataset.momoNativePerch = '" + active + "';"
             + "window.dispatchEvent(new Event('momo-floating-" + (active ? "open" : "close") + "'))", null);
     }
 

@@ -522,7 +522,8 @@ function registerIPC() {
       key = newKey ? safeStorage.encryptString(newKey).toString('base64') : ''
     }
     const previousLogin = opensAtLogin()
-    const settings = { alwaysOnTop, openAtLogin, snap, edgeImage, baseUrl, model, proxyPort, key, autoInstallUpdates: Boolean(autoInstallUpdates) }
+    const edgeOpacity = Number.isInteger(values.edgeOpacity) ? Math.max(10, Math.min(100, values.edgeOpacity)) : oldSettings.edgeOpacity
+    const settings = { alwaysOnTop, openAtLogin, snap, edgeOpacity, edgeImage, baseUrl, model, proxyPort, key, autoInstallUpdates: Boolean(autoInstallUpdates) }
     try {
       if (openAtLogin !== previousLogin) setOpenAtLogin(openAtLogin)
       if (opensAtLogin() !== openAtLogin) throw new Error('系统未接受开机启动设置')

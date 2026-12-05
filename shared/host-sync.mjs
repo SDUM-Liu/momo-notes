@@ -12,6 +12,9 @@ const sshOwner = proof => typeof proof === 'string' && /^[a-f0-9]{64}$/.test(pro
 
 export function createHostSync({ config = {}, store, ask, notify, codex, update, tcpProbe, udpProbe, remoteBook, defaults, relayOverride, persist }) {
   const replay = new Map()
+  // A fresh epoch prevents a retry after a host restart from starting the same AI task again.
+  const deliveryEpoch = transferId()
+  const deliveries = new Map()
   const lastSeen = new Map()
   const sshOffers = new Map()
   let pendingProbe
@@ -186,6 +189,7 @@ export function createHostSync({ config = {}, store, ask, notify, codex, update,
       return device.sshHint || null
     }
     if (op === 'state' || op === 'index') recordDevice(payload)
+    if (op === 'state' && payload?.aiDelivery) return { deliveryEpoch }
     if (op === 'state' && payload?.watchNotes) {
       return { locked: Boolean(lease), revision: notesRevision(store.data.categories, store.data.revisions) }
     }
@@ -263,14 +267,33 @@ export function createHostSync({ config = {}, store, ask, notify, codex, update,
     let request
     try { request = unseal(key, 'request', wire) } catch { return null }
     const now = Date.now()
-    if (!/^[a-f0-9]{24}$/.test(request?.id) || !Number.isFinite(request.time) || replay.has(request.id)) return null
+    if (!/^[a-f0-9]{24}$/.test(request?.id) || !Number.isFinite(request.time)) return null
     if (Math.abs(now - request.time) > 120000) {
       const error = '主机与手机的时钟相差超过两分钟，请开启系统自动设置时间后重试'
       return seal(key, 'reply/' + request.id, { ok: false, code: 'SYNC_CLOCK', error })
     }
     for (const [id, expires] of replay) if (expires <= now) replay.delete(id)
+    for (const id of deliveries.keys()) if (!replay.has(id)) deliveries.delete(id)
+    if (replay.has(request.id)) {
+      const entry = deliveries.get(request.id)
+      return entry && entry.hash === digest(wire) ? entry.reply : null
+    }
     if (replay.size >= 10000) return null
     replay.set(request.id, now + 240000)
+    const reliable = request.deliveryEpoch && ['ask','codex/send','codex/steer','codex/notes'].includes(request.op)
+    if (reliable) {
+      if (request.deliveryEpoch !== deliveryEpoch) return seal(key, 'reply/' + request.id,
+        { ok: false, error: '主设备已重新启动，请查看会话后确认是否重新发送' })
+      // Never evict a live receipt to make room for another submission.
+      if (deliveries.size >= 256) return seal(key, 'reply/' + request.id, { ok: false, error: '主设备请求繁忙，请稍后重试' })
+      const reply = Promise.resolve().then(() => replyTo(key, request))
+      deliveries.set(request.id, { hash: digest(wire), reply })
+      return reply
+    }
+    return replyTo(key, request)
+  }
+
+  async function replyTo(key, request) {
     let response
     try {
       let value
@@ -317,6 +340,7 @@ export function createHostSync({ config = {}, store, ask, notify, codex, update,
     } else {
       unlock()
     }
+    deliveries.clear()
     sshOffers.clear()
     cancelProbe()
     remoteBook?.revoke()
@@ -372,7 +396,7 @@ export function createHostSync({ config = {}, store, ask, notify, codex, update,
       }
       return state()
     },
-    stop() { unlock(); cancelProbe(); remoteBook?.revoke() },
+    stop() { deliveries.clear(); unlock(); cancelProbe(); remoteBook?.revoke() },
     code() {
       if (!enabled() || status() !== 'online') throw new Error('请先等待主机连上异地同步服务')
       const fallback = backup()
@@ -385,6 +409,7 @@ export function createHostSync({ config = {}, store, ask, notify, codex, update,
       sshOffers.clear()
       cancelProbe()
       remoteBook?.revoke()
+      deliveries.clear()
       config.key = randomHex()
       config.owner = randomHex()
       persist()

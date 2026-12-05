@@ -9,6 +9,27 @@ const origin = 'https://relay.example.com'
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const sampleDevice = () => ({ id: randomUUID(), sshProof: randomBytes(32).toString('hex'), platform: 'Android' })
 
+test('a dropped AI acknowledgement recovers on a fresh relay without running the prompt twice', async t => {
+  let calls = 0, firstWire
+  const { host, key } = await setup(t, { codex(op) {
+    assert.equal(op, 'send')
+    return { id: 'job-' + ++calls }
+  } })
+  const follower = await followerFor(t, host, async (_, wire, options) => {
+    const { op } = unseal(key, 'request', wire)
+    const message = await host.exchange(wire)
+    if (op === 'codex/send') {
+      assert.equal(options.forceRelay, true)
+      if (!firstWire) { firstWire = wire; throw new Error('connection dropped after acceptance') }
+      assert.equal(wire, firstWire)
+      assert.equal(options.fresh, true)
+    }
+    return { via: 'relay', message }
+  })
+  assert.deepEqual(await follower.codex('send', { prompt: '测试' }), { id: 'job-1' })
+  assert.equal(calls, 1)
+})
+
 test('paired UDP uses its own native backend and exchanges both measured mappings', async t => {
   const hostMappings = [hostEndpoint, '8.8.8.8:40005'], clientMappings = [clientEndpoint, '1.1.1.1:40006']
   const { host } = await setup(t, {
@@ -54,7 +75,7 @@ async function setup(t, services) {
   return { host, key, request }
 }
 
-async function followerFor(t, host) {
+async function followerFor(t, host, exchange = async (_, wire) => ({ via: 'relay', message: await host.exchange(wire) })) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), storage = new Map()
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
     getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v),
@@ -69,7 +90,7 @@ async function followerFor(t, host) {
   const { mobileSync } = await server.ssrLoadModule('/src/sync-client.js')
   const follower = mobileSync({
     readOnly: true, records: {}, setCategories() {}, change() {}, loadCode() {}, saveCode() {}, activate() {},
-    exchange: async (_, wire) => ({ via: 'relay', message: await host.exchange(wire) }),
+    exchange,
   })
   await follower.init()
   await follower.pairWith(host.code())

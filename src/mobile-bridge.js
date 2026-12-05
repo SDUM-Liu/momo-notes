@@ -673,6 +673,7 @@ export function createMobileBridge() {
     runSync: sync.run,
     editorIdle: backgroundSync,
     async codex(...args) {
+      await init
       if (hostSelected) throw new Error('手机作为主设备时，桃桃 AI 不可用')
       return sync.codex(...args)
     },
@@ -709,21 +710,23 @@ export function createMobileBridge() {
       return { date: day, category, doc: notes[key] || newDayNote(notes, category, day), today, rev: records[key]?.rev ?? null }
     },
     saveNote,
-    async saveSettings({ newKey, baseUrl, model, proxyPort }) {
+    async saveSettings({ newKey, baseUrl, model, proxyPort, snap = settings.snap, edgeOpacity = settings.edgeOpacity }) {
       if (baseUrl) endpoint(baseUrl)
       validateProxyPort(proxyPort)
-      const next = { ...settings, baseUrl, model, proxyPort }
+      const next = { ...settings, baseUrl, model, proxyPort, snap, edgeOpacity }
       if (newKey !== null) {
         if (!native && newKey) throw new Error('请在移动安装版中保存密钥')
         if (native && newKey) await SecureStorage.setItem(keyName, newKey)
         if (native && !newKey && hasKey) await SecureStorage.removeItem(keyName)
         hasKey = Boolean(newKey)
       }
+      if (floatingPet) await petOverlay.appearance({ snap, edgeOpacity })
       await transaction(await ready, 'settings', true, store => store.put(next, 'user'))
       settings = next
       return publicSettings()
     },
     async ask(request) {
+      await init
       if (hostSelected) throw new Error('手机作为主设备时，桃桃 AI 不可用')
       if (sync.state().enabled) return sync.ask(request)
       const data = modelPayload({ notes, settings }, request)

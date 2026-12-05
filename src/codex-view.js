@@ -261,7 +261,9 @@ export function wireCodex(api, errorMessage, routeToNotes) {
     if (!more || result.sharing === 'none') await read()
   }
 
+  let observation = 0
   async function observe(started) {
+    ++observation
     const before = scope
     watching = true
     $('codex-send').disabled = true
@@ -308,7 +310,11 @@ export function wireCodex(api, errorMessage, routeToNotes) {
     if (watching) return model.load()
     $('codex-status').textContent = ''
     await Promise.all([load(select.value, false, true), model.load()])
-    if (!watching) await observe(() => api.codex('active'))
+    if (!watching) {
+      const previous = observation, profile = scope
+      const job = await api.codex('active')
+      if (job && !watching && previous === observation && profile === scope) await observe(() => job)
+    }
   }
 
   function open(showSettings = false) {
@@ -451,15 +457,18 @@ export function wireCodex(api, errorMessage, routeToNotes) {
     const before = scope
     void action(async () => {
       $('codex-status').textContent = '正在连接主机…'
+      let accepted = false
       try {
         const result = await observe(async () => {
           const job = await api.codex('send', { id: select.value || null, prompt, taskMode, ...model.options() })
+          accepted = true
           if (before === scope && promptBox.value.trim() === prompt) promptBox.value = ''
           return job
         })
         if (result?.status === 'failed' && before === scope && !promptBox.value) promptBox.value = prompt
       } catch (error) {
         if (before !== scope) return
+        if (accepted) throw new Error('消息已送达主设备，暂时无法刷新回复。可重新打开会话查看。')
         if (!promptBox.value) promptBox.value = prompt
         throw error
       }

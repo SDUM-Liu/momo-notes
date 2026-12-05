@@ -43,6 +43,19 @@ public class PetOverlayService extends Service {
     private ImageButton pet;
     private WindowManager.LayoutParams position;
     private boolean screenReceiverRegistered;
+    private String edge = "";
+    private float restingAlpha() {
+        return edge.isEmpty() ? 1f : getPreferences().getInt("edge-opacity", 30) / 100f;
+    }
+
+    static void appearance(Context context, boolean snap, int opacity) {
+        context.getSharedPreferences("pet-overlay", MODE_PRIVATE).edit().putBoolean("snap", snap)
+            .putInt("edge-opacity", Math.max(10, Math.min(100, opacity))).apply();
+        if (running != null) {
+            running.applyPose(snap ? running.edge : "");
+            running.savePosition();
+        } else if (!snap) context.getSharedPreferences("pet-overlay", MODE_PRIVATE).edit().remove("edge").apply();
+    }
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) dismissNote();
@@ -66,7 +79,8 @@ public class PetOverlayService extends Service {
         if (!isNoteOpen()) return false;
         running.note.alignPet(running.position);
         running.note.close();
-        running.windows.updateViewLayout(running.pet, running.position);
+        running.applyPose(running.edge);
+        running.savePosition();
         running.refreshVisibility();
         return true;
     }
@@ -92,9 +106,9 @@ public class PetOverlayService extends Service {
         pet.animate().cancel();
         pet.setVisibility(next);
         if (next == View.VISIBLE && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            pet.setAlpha(.6f);
-            pet.animate().alpha(1f).setDuration(150).start();
-        } else pet.setAlpha(1f);
+            pet.setAlpha(restingAlpha() * .6f);
+            pet.animate().alpha(restingAlpha()).setDuration(150).start();
+        } else pet.setAlpha(restingAlpha());
     }
 
     @Override
@@ -170,12 +184,52 @@ public class PetOverlayService extends Service {
         position.gravity = Gravity.TOP | Gravity.LEFT;
         position.x = getPreferences().getInt("x", Integer.MAX_VALUE);
         position.y = getPreferences().getInt("y", dp(128));
-        clampPosition(windows, position);
-        pet.setOnTouchListener(dragWindow(windows, pet, position, () ->
-            getPreferences().edit().putInt("x", position.x).putInt("y", position.y)
-                .remove("note-x").remove("note-y").apply()));
+        String savedEdge = getPreferences().getBoolean("snap", true) ? getPreferences().getString("edge", "") : "";
+        if (!savedEdge.isEmpty()) position.width = position.height = dp(48);
+        applyPose(savedEdge);
+        pet.setOnTouchListener(dragWindow(windows, pet, position, () -> {
+            applyPose(getPreferences().getBoolean("snap", true) ? nearestEdge() : "");
+            savePosition();
+            getPreferences().edit().remove("note-x").remove("note-y").apply();
+        }));
         refreshVisibility();
         windows.addView(pet, position);
+    }
+
+    private String nearestEdge() {
+        Rect area = availableSpace(windows);
+        int right = area.width() - position.width - position.x;
+        int bottom = area.height() - position.height - position.y;
+        int distance = Math.min(Math.min(position.x, right), Math.min(position.y, bottom));
+        if (distance > dp(20)) return "";
+        if (distance == position.x) return "left";
+        if (distance == right) return "right";
+        return distance == position.y ? "top" : "bottom";
+    }
+
+    private void applyPose(String next) {
+        Rect area = availableSpace(windows);
+        boolean hidden = !next.isEmpty();
+        int width = dp(hidden ? 48 : 66), height = dp(hidden ? 48 : 84);
+        if (position.x != Integer.MAX_VALUE) position.x += (position.width - width) / 2;
+        position.y += (position.height - height) / 2;
+        position.width = width; position.height = height;
+        if ("left".equals(next)) position.x = 0;
+        if ("right".equals(next)) position.x = area.width() - width;
+        if ("top".equals(next)) position.y = 0;
+        if ("bottom".equals(next)) position.y = area.height() - height;
+        edge = next;
+        clampPosition(windows, position);
+        pet.animate().cancel();
+        pet.setAlpha(restingAlpha());
+        pet.setScaleX("left".equals(edge) ? -1f : 1f);
+        pet.setImageResource(hidden ? R.drawable.momo_edge : R.drawable.momo_overlay);
+        pet.setContentDescription(hidden ? "桃桃侧边桌宠，打开便签" : "桃桃桌宠，打开便签");
+        if (pet.isAttachedToWindow()) windows.updateViewLayout(pet, position);
+    }
+
+    private void savePosition() {
+        getPreferences().edit().putString("edge", edge).putInt("x", position.x).putInt("y", position.y).apply();
     }
 
     private android.content.SharedPreferences getPreferences() {
@@ -258,8 +312,7 @@ public class PetOverlayService extends Service {
     public void onConfigurationChanged(Configuration next) {
         super.onConfigurationChanged(next);
         if (pet != null && pet.isAttachedToWindow()) {
-            clampPosition(windows, position);
-            windows.updateViewLayout(pet, position);
+            applyPose(edge);
         }
         if (note != null) note.resize();
     }

@@ -31,6 +31,14 @@ public class MomoPetPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void appearance(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            PetOverlayService.appearance(getContext(), call.getBoolean("snap", true), call.getInt("edgeOpacity", 30));
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
     public void setEnabled(PluginCall call) {
         if (getActivity() == null) {
             call.reject("请从便签设置开启悬浮桌宠");

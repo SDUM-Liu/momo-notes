@@ -288,6 +288,7 @@ function drawState(value) {
   setReadOnly(!privateStore && value.locked)
   document.body.dataset.mode = state.mode
   document.body.dataset.edge = state.edge ?? ''
+  document.body.style.setProperty('--edge-opacity', String((state.settings.edgeOpacity ?? 30) / 100))
   $('panel').hidden = state.mode !== 'note'
   if (api.mobile) {
     $('mobile-dismiss').hidden = state.mode !== 'note'
@@ -871,11 +872,15 @@ $('update-action').onclick = async () => {
   }
 }
 
+$('edge-settings').hidden = Boolean(api.mobile && !api.floatingPet)
+$('edge-opacity').oninput = () => { $('edge-opacity-label').value = $('edge-opacity').value + '%' }
 $('settings').onclick = () => {
   if (view === 'settings') return showView('note')
   const settings = state.settings
   $('pin').checked = settings.alwaysOnTop
   $('startup').checked = settings.openAtLogin
+  $('edge-opacity').value = settings.edgeOpacity ?? 30
+  $('edge-opacity').oninput()
   $('snap').checked = settings.snap
   $('automatic-update').checked = Boolean(settings.autoInstallUpdates)
   $('base-url').value = settings.baseUrl
@@ -1264,7 +1269,7 @@ $('settings-form').onsubmit = async event => {
   const key = $('api-key').value.trim()
   try {
     state.settings = await api.saveSettings({
-      alwaysOnTop: $('pin').checked, openAtLogin: $('startup').checked, snap: $('snap').checked,
+      alwaysOnTop: $('pin').checked, openAtLogin: $('startup').checked, snap: $('snap').checked, edgeOpacity: Number($('edge-opacity').value),
       autoInstallUpdates: $('automatic-update').checked,
       edgeImage: edgeDraft, baseUrl: $('base-url').value.trim(), model: $('model').value.trim(),
       proxyPort: $('proxy').value.trim(), newKey: key || (clearKey ? '' : null),

@@ -10,12 +10,19 @@ export function mobileSync({ exchange, loadCode, saveCode, records, categories, 
   const state = () => ({ role: follower ? 'follower' : 'mobile', enabled: Boolean(pair), sshHintScope: pair?.room, via, last, error,
     ...(follower && { syncing: Boolean(running || switching || (pair && !verified && !error)) }),
     locked: readOnly || !pair || !verified || Boolean(transferring || switching || peerLocked) })
-  async function request(connection, op, payload, token) {
+  async function request(connection, op, payload, token, delivery) {
     const bytes = crypto.getRandomValues(new Uint8Array(12))
     const id = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-    const message = seal(connection.key, 'request', { id, time: Date.now(), op, payload, token })
+    const message = seal(connection.key, 'request', { id, time: Date.now(), op, payload, token, deliveryEpoch: delivery?.epoch })
     if (message.length > wireLimit) throw new Error('便签超出单页同步上限')
-    const reply = await exchange(connection, message)
+    let reply
+    const options = delivery && { forceRelay: true, deadline: delivery.deadline, fresh: delivery.fresh }
+    try { reply = await exchange(connection, message, options) }
+    catch (error) {
+      if (!delivery?.retry || pair !== connection || switching) throw error
+      // Reuse the authenticated request ID. The host returns the original result even if its reply was lost.
+      reply = await exchange(connection, message, { ...options, fresh: true })
+    }
     let response
     try { response = unseal(connection.key, 'reply/' + id, reply.message) } catch {
       throw new Error('主机回复验证失败，请用主机重新生成的配对码重试')
@@ -23,6 +30,23 @@ export function mobileSync({ exchange, loadCode, saveCode, records, categories, 
     if (connection === pair) via = reply.via
     if (!response.ok) throw Object.assign(new Error(response.error), { code: response.code })
     return op === 'test' ? reply.via : response.value
+  }
+
+  async function submitAI(op, payload) {
+    const connection = pair
+    if (!connection || switching) throw new Error('请先配对并连接主设备')
+    if ((op === 'ask' || op === 'codex/notes') && Object.values(records).some(record => record.dirty)) await run()
+    // A small read-only handshake tests the current relay before committing a new message.
+    const handshake = fresh => request(connection, 'state', { aiDelivery: true }, undefined, { deadline: 8000, fresh })
+    let state
+    try { state = await handshake(false) }
+    catch (error) {
+      if (error.code || connection !== pair || switching) throw error
+      state = await handshake(true)
+    }
+    if (connection !== pair || switching) throw new Error('主设备已切换，请重新发送')
+    const epoch = state?.deliveryEpoch
+    return request(connection, op, payload, undefined, { epoch, retry: Boolean(epoch) })
   }
 
   function identity(connection) {
@@ -302,12 +326,11 @@ export function mobileSync({ exchange, loadCode, saveCode, records, categories, 
     },
     async ask(payload) {
       if (!pair) throw new Error('请先配对主机')
-      await run()
-      return request(pair, 'ask', payload)
+      return submitAI('ask', payload)
     },
     async codex(op, payload) {
       if (!pair) throw new Error('请先在「设备同步」配对主机')
-      if (op === 'notes') await run()
+      if (['send', 'notes', 'steer'].includes(op)) return submitAI('codex/' + op, payload)
       return request(pair, 'codex/' + op, payload)
     },
     async update(op, payload) {
