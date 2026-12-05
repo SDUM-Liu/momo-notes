@@ -1,0 +1,120 @@
+// Run only against the disposable emulator set up by notification-mirror.yml.
+const assert = require('node:assert/strict')
+const { spawn, execFileSync } = require('node:child_process')
+const { once } = require('node:events')
+const { setTimeout: delay } = require('node:timers/promises')
+const { resolve, join } = require('node:path')
+const WS = require('../relay/node_modules/ws')
+const sender = 'io.github.sdumliu.momonotes'
+const receiver = sender + '.mirrorpeer'
+const sample = sender + '.test'
+const adb = (...args) => execFileSync('adb',args,{ encoding:'utf8', timeout:30000 }).trim()
+const shell = (...args) => adb('shell',...args)
+const launch = name => shell('am','start','-W','-n',name + '/' + sender + '.MainActivity')
+async function until(fn, message, ms = 35000) {
+  const end = Date.now() + ms
+  let error
+  while (Date.now() < end) {
+    try { const result = await fn(); if (result) return result } catch (e) { error = e }
+    await delay(450)
+  }
+  throw new Error(message + (error ? ' (' + error.message + ')' : ''))
+}
+async function page(pkg) {
+  launch(pkg)
+  const pid = shell('pidof','-s',pkg)
+  const port = adb('forward','tcp:0','localabstract:webview_devtools_remote_' + pid)
+  const target = await until(async () => (await (await fetch('http://127.0.0.1:' + port + '/json/list')).json())
+    .find(t => t.url.startsWith('https://localhost') || t.url.startsWith('http://localhost')), 'No app WebView: ' + pkg)
+  const ws = new WS(target.webSocketDebuggerUrl)
+  await once(ws,'open')
+  let serial = 0
+  async function evaluate(expression) {
+    const id = ++serial
+    const reply = new Promise((ok,fail) => {
+      const timer = setTimeout(() => { ws.off('message',read); fail(new Error('WebView timed out')) },7000)
+      function read(raw) {
+        const msg = JSON.parse(raw)
+        if (msg.id !== id) return
+        clearTimeout(timer); ws.off('message',read)
+        if (msg.error || msg.result?.exceptionDetails) fail(new Error('WebView evaluation failed'))
+        else ok(msg.result.result.value)
+      }
+      ws.on('message',read)
+    })
+    ws.send(JSON.stringify({id,method:'Runtime.evaluate',params:{expression,returnByValue:true,awaitPromise:true}}))
+    return reply
+  }
+  const click = id => evaluate('document.getElementById(' + JSON.stringify(id) + ').click()')
+  const value = id => evaluate('document.getElementById(' + JSON.stringify(id) + ').value')
+  const status = () => evaluate('document.getElementById("mirror-status").textContent')
+  await until(() => evaluate('document.getElementById("notification-mirror")?.hidden === false'),'Notification UI unavailable')
+  await click('settings'); await click('settings-sync')
+  await evaluate('document.getElementById("notification-mirror").open = true')
+  return { evaluate, click, value, status, close: () => ws.close() }
+}
+async function dialogTap(label) {
+  await until(() => {
+    const xml = shell('uiautomator','dump','/sdcard/momo-test-dialog.xml')
+    if (!xml.includes('dumped')) return false
+    const tag = (shell('cat','/sdcard/momo-test-dialog.xml').match(/<node [^>]+>/g) || [])
+      .find(node => node.includes('text="' + label + '"'))
+    const bounds = tag?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)
+    if (!bounds) return false
+    const [,x,y,r,b] = bounds.map(Number)
+    shell('input','tap',String(Math.floor((x+r)/2)),String(Math.floor((y+b)/2)))
+    return true
+  },'Missing native app picker entry: ' + label)
+}
+function post(text, local = false) {
+  shell('am','start','-W','-n',sample+'/'+sender+'.MirrorSampleActivity','--es','sample',text,'--ez','local',String(local))
+}
+function received() {
+  const id = shell('cmd','notification','list').split(/\r?\n/).find(k => k.includes('|' + receiver + '|') && k.includes('|momo-mirror|'))
+  return id ? shell('cmd','notification','get', "'" + id + "'") : ''
+}
+async function relay() {
+  const proc = spawn(process.execPath,[resolve('relay/server.mjs')],{env:{...process.env,PORT:'18877'}})
+  await once(proc.stdout,'data'); return proc
+}
+
+async function main() {
+  let net = await relay(), a, b
+  try {
+    for (const name of ['sender','receiver','source']) adb('install','-g',join(process.env.RUNNER_TEMP,name+'.apk'))
+    adb('reverse','tcp:18877','tcp:18877')
+    shell('cmd','notification','allow_listener',sender+'/'+sender+'.MirrorListener')
+    b = await page(receiver)
+    await b.click('mirror-receive')
+    const code = await until(() => b.value('mirror-code'),'No receiving QR')
+    a = await page(sender)
+    await a.click('mirror-apps')
+    await dialogTap('A Momo QA'); await dialogTap('保存')
+    await a.evaluate('document.getElementById("mirror-input").value=' + JSON.stringify(code))
+    await a.click('mirror-send')
+    const proof = await until(async () => (await a.status()).match(/[0-9A-F]{8}/)?.[0],'Missing sender verification')
+    post('beforeapproval')
+    assert.equal(received(),'')
+    launch(receiver)
+    await until(async () => (await b.status()).includes(proof),'Verification numbers do not match')
+    await b.click('mirror-approve')
+    await until(async () => (await b.status()).includes('正在接收'),'Peer was not approved')
+    shell('input','keyevent','KEYCODE_HOME')
+    post('backgrounddelivery')
+    await until(() => received().includes('backgrounddelivery'),'Missing notification while both apps backgrounded')
+    post('localonly',true); await delay(1500)
+    assert(!received().includes('localonly'))
+    const exited = once(net,'exit'); net.kill(); await exited
+    net = await relay()
+    await until(() => {
+      post('reconnected')
+      return received().includes('reconnected')
+    },'Could not reconnect in background',60000)
+    launch(receiver); await b.click('mirror-stop')
+    await until(() => !received(),'Unpair left a mirrored alert')
+    post('afterunlink'); await delay(1500); assert.equal(received(),'')
+    console.log('PASS paired isolated Android installs, local approval, real background notification, local-only filter, reconnect and revoke')
+  } finally { a?.close(); b?.close(); net.kill() }
+}
+main().catch(e => { console.error(e); process.exitCode=1 })
+

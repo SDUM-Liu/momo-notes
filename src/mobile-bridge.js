@@ -24,6 +24,7 @@ const keyName = 'ai-key'
 const noop = () => {}
 const proxy = registerPlugin('MomoProxy')
 const syncTransport = registerPlugin('MomoSync')
+const mirror = registerPlugin('MomoMirror')
 const petOverlay = registerPlugin('MomoPet')
 const barcodeScanner = registerPlugin('CapacitorBarcodeScanner')
 
@@ -562,6 +563,7 @@ export function createMobileBridge() {
     supportsFollower: true,
     platform,
     floatingPet,
+    notificationMirror: platform === 'android' && native && Capacitor.isPluginAvailable('MomoMirror') ? mirror : null,
     liveScan: native && Capacitor.isPluginAvailable('CapacitorBarcodeScanner'),
     petState: () => petOverlay.state(),
     setPet: enabled => petOverlay.setEnabled({ enabled }),
@@ -641,7 +643,7 @@ export function createMobileBridge() {
     testSync: sync.test,
     testUdpProbe: async code => { await init; return sync.testTcpProbe(udpProbe, code, 'udp-predict') },
     testTcpProbe: async code => { await init; return sync.testTcpProbe(tcpProbe, code) },
-    async scanSyncCode() {
+    async scanSyncCode(instructions = '将主机配对二维码放入取景框') {
       if (floatingPet) {
         await petOverlay.foreground()
         await petOverlay.scanner({ active: true })
@@ -649,7 +651,7 @@ export function createMobileBridge() {
       try {
         // The scanner's QR_CODE and BACK values select live decoding from the rear camera.
         const result = await barcodeScanner.scanBarcode({
-          hint: 0, cameraDirection: 1, scanInstructions: '将主机配对二维码放入取景框',
+          hint: 0, cameraDirection: 1, scanInstructions: instructions,
           cancelButtonAccessibilityLabel: '关闭扫码',
           torchButtonOnAccessibilityLabel: '关闭补光灯',
           torchButtonOffAccessibilityLabel: '开启补光灯',

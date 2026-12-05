@@ -1,0 +1,123 @@
+package io.github.sdumliu.momonotes;
+
+import android.Manifest;
+import android.app.NotificationManager;
+import android.content.*;
+import android.content.pm.*;
+import android.os.Build;
+import android.provider.Settings;
+import androidx.appcompat.app.AlertDialog;
+import com.getcapacitor.*;
+import com.getcapacitor.annotation.*;
+import java.util.*;
+
+@CapacitorPlugin(name="MomoMirror", permissions={
+    @Permission(alias="alerts", strings={Manifest.permission.POST_NOTIFICATIONS})
+})
+public final class MomoMirrorPlugin extends Plugin {
+    private interface Action { void run() throws Exception; }
+    private void ui(PluginCall call, Action a) {
+        getActivity().runOnUiThread(() -> {
+            try { a.run(); } catch (Exception err) { call.reject(err.getMessage() == null ? "通知互联操作失败" : err.getMessage()); }
+        });
+    }
+    private boolean alerts() {
+        MirrorService.channels(getContext());
+        NotificationManager manager = getContext().getSystemService(NotificationManager.class);
+        return manager.areNotificationsEnabled() && manager.getNotificationChannel(MirrorService.STATUS).getImportance() != NotificationManager.IMPORTANCE_NONE
+            && manager.getNotificationChannel(MirrorService.MESSAGES).getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+    @PluginMethod public void state(PluginCall call) {
+        ui(call,() -> {
+            MirrorService live = MirrorService.live;
+            MirrorBinding b = live != null ? live.currentBinding() : MirrorBinding.load(getContext());
+            JSObject o = new JSObject().put("access",MirrorListener.access(getContext())).put("alerts",alerts())
+                .put("apps",sources().size()).put("role",b == null ? "" : b.role);
+            if (b != null) {
+                o.put("code",b.code()).put("fingerprint",b.receiver() ? "" : MirrorService.fingerprint(b.ownPublic));
+                String status = live == null ? "后台服务已停止" : live.status;
+                if (b.receiver() && b.remote.isEmpty() && !b.inviting()) status = "配对码已过期，请停止并重新生成";
+                if (!b.receiver() && !MirrorListener.access(getContext())) status = "通知使用权已关闭，已暂停共享";
+                o.put("running",live != null).put("status",status).put("pending",live == null || !b.inviting() ? "" : live.pending);
+            }
+            call.resolve(o);
+        });
+    }
+    @PluginMethod public void enableAlerts(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("alerts") != PermissionState.GRANTED) {
+            requestPermissionForAlias("alerts",call,"alertsResult");
+        } else {
+            ui(call,() -> {
+                if (!alerts()) getActivity().startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE,getContext().getPackageName()));
+                call.resolve();
+            });
+        }
+    }
+    @PermissionCallback private void alertsResult(PluginCall call) {
+        if (!alerts()) {
+            getActivity().startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,getContext().getPackageName()));
+        }
+        call.resolve();
+    }
+    @PluginMethod public void openAccess(PluginCall call) {
+        ui(call,() -> { getActivity().startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); call.resolve(); });
+    }
+    private Set<String> sources() {
+        return getContext().getSharedPreferences("mirror-sources",Context.MODE_PRIVATE)
+            .getStringSet("packages",Collections.emptySet());
+    }
+    @PluginMethod public void chooseApps(PluginCall call) {
+        ui(call,() -> {
+            PackageManager pm = getContext().getPackageManager();
+            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> apps = pm.queryIntentActivities(home,0);
+            apps.sort(new ResolveInfo.DisplayNameComparator(pm));
+            Set<String> chosen = new HashSet<>(sources());
+            List<String> names = new ArrayList<>(), packages = new ArrayList<>();
+            for (ResolveInfo item : apps) {
+                String pkg = item.activityInfo.packageName;
+                if (pkg.equals(getContext().getPackageName()) || packages.contains(pkg)) continue;
+                names.add(item.loadLabel(pm).toString()); packages.add(pkg);
+            }
+            boolean[] selected = new boolean[names.size()];
+            for (int i=0;i<selected.length;i++) selected[i]=chosen.contains(packages.get(i));
+            new AlertDialog.Builder(getActivity()).setTitle("允许共享通知的应用")
+                .setMultiChoiceItems(names.toArray(new String[0]),selected,(d,i,on) -> selected[i]=on)
+                .setPositiveButton("保存",(d,w) -> {
+                    chosen.clear();
+                    for (int i=0;i<selected.length;i++) if (selected[i]) chosen.add(packages.get(i));
+                    getContext().getSharedPreferences("mirror-sources",Context.MODE_PRIVATE).edit().putStringSet("packages",chosen).apply();
+                    call.resolve();
+                }).setNegativeButton("取消",(d,w) -> call.resolve()).setOnCancelListener(d -> call.resolve()).show();
+        });
+    }
+    @PluginMethod public void start(PluginCall call) {
+        ui(call,() -> {
+            if (!alerts()) throw new IllegalStateException("请先允许桃桃显示通知，并开启通知互联的两个通知类别");
+            MirrorBinding b = MirrorBinding.load(getContext());
+            String role = call.getString("role","");
+            if (role.equals("resume")) {
+                if (b == null) throw new IllegalStateException("请先配对");
+            } else {
+                if (b != null) throw new IllegalStateException("请先停止当前配对");
+                if (!role.equals("send") && !role.equals("receive")) throw new IllegalArgumentException("请选择通知角色");
+                b = MirrorBinding.create(role.equals("receive") ? null : call.getString("code",""));
+            }
+            if (!b.receiver() && (!MirrorListener.access(getContext()) || sources().isEmpty()))
+                throw new IllegalStateException("请先授权通知使用权，并选择要共享的应用");
+            b.save(getContext()); MirrorService.start(getContext()); call.resolve();
+        });
+    }
+    @PluginMethod public void approve(PluginCall call) {
+        ui(call,() -> {
+            if (MirrorService.live == null) throw new IllegalStateException("请先连接");
+            MirrorService.live.approve(call.getString("fingerprint","")); call.resolve();
+        });
+    }
+    @PluginMethod public void stop(PluginCall call) {
+        ui(call,() -> { MirrorService.unpair(getContext()); call.resolve(); });
+    }
+}
+

@@ -20,6 +20,7 @@ import { wireHandoff } from './handoff.js'
 import { wirePrivateBook } from './private-book.js'
 import { wireRemoteSSH } from './ssh-offer.js'
 import { wireSSHSharing } from './ssh-sharing.js'
+import { wireNotificationMirror } from './notification-mirror.js'
 import { wireSSHDevices } from './ssh-devices.js'
 import './style.css'
 
@@ -37,6 +38,7 @@ for (const button of document.querySelectorAll('[data-icon]')) {
 }
 
 void $('mascot-perch').decode().catch(() => {})
+wireNotificationMirror(api)
 wirePrivateBook(api, enterPrivatePages)
 wireHandoff(api, saveBeforeSwitch, connectHostLink)
 for (const direction of ['export', 'import']) {

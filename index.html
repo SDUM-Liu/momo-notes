@@ -177,6 +177,30 @@
           <button id="sync-role-follower" type="button" class="quiet" aria-pressed="false">从设备</button>
         </div>
         <p id="sync-status" role="status"></p>
+        <details id="notification-mirror" hidden>
+          <summary>手机通知互联</summary>
+          <p>在接收手机上生成配对码，在发送手机上选择允许共享的应用并扫码。两台手机可以使用不同的网络。</p>
+          <button id="mirror-alerts" type="button" class="quiet">允许桃桃显示通知</button>
+          <div id="mirror-source">
+            <button id="mirror-access" type="button" class="quiet">开启发送端通知使用权</button>
+            <button id="mirror-apps" type="button" class="quiet">选择共享应用</button>
+          </div>
+          <div id="mirror-setup">
+            <button id="mirror-receive" type="button" class="primary">在本机接收 · 生成配对码</button>
+            <label>接收手机的配对码<input id="mirror-input" maxlength="320" autocomplete="off" spellcheck="false"></label>
+            <button id="mirror-scan" type="button" class="quiet">相机扫码</button>
+            <button id="mirror-send" type="button" class="primary">共享所选应用的新通知</button>
+          </div>
+          <div id="mirror-invite" hidden>
+            <img id="mirror-qr" width="192" height="192" alt="手机通知配对二维码">
+            <label>通知配对码 · 十分钟有效<input id="mirror-code" readonly></label>
+          </div>
+          <p id="mirror-status" role="status"></p>
+          <button id="mirror-approve" type="button" class="primary" hidden>两端校验码一致，允许配对</button>
+          <button id="mirror-resume" type="button" class="quiet" hidden>恢复后台连接</button>
+          <button id="mirror-stop" type="button" class="quiet" hidden>停止并解绑</button>
+          <p id="mirror-error" role="alert"></p>
+        </details>
         <div id="sync-host">
           <details id="sync-relay-settings">
             <summary>同步服务地址</summary>

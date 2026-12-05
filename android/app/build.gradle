@@ -6,7 +6,10 @@ def versionParts = appVersion.split('-', 2)[0].tokenize('.').collect { it.toInte
 android {
     namespace = "io.github.sdumliu.momonotes"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures { buildConfig true }
     defaultConfig {
+        def relay = new groovy.json.JsonSlurper().parse(rootProject.file('../shared/relay.json')).url
+        buildConfigField 'String', 'NOTIFICATION_RELAY', groovy.json.JsonOutput.toJson(relay)
         applicationId "io.github.sdumliu.momonotes"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
@@ -20,6 +23,12 @@ android {
         }
     }
     buildTypes {
+        debug {
+            if (project.hasProperty('mirrorTestPeer')) applicationIdSuffix '.mirrorpeer'
+            if (project.hasProperty('mirrorTestRelay')) {
+                buildConfigField 'String', 'NOTIFICATION_RELAY', '"http://127.0.0.1:18877"'
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

@@ -27,6 +27,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MomoSyncPlugin.class);
         registerPlugin(MomoPetPlugin.class);
         registerPlugin(MomoUpdatesPlugin.class);
+        registerPlugin(MomoMirrorPlugin.class);
         super.onCreate(savedInstanceState);
         if (getBridge() == null) return;
         getBridge().getWebView().setBackgroundColor(Color.TRANSPARENT);
