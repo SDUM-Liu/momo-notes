@@ -37,7 +37,8 @@ jobs:
           "$sdk/aapt2" link -I "$api" --manifest "$fixture/AndroidManifest.xml" --min-sdk-version 28 --target-sdk-version 36 -o "$RUNNER_TEMP/source/base.apk"
           zip -jq "$RUNNER_TEMP/source/base.apk" "$RUNNER_TEMP/source/dex/classes.dex"
           "$sdk/zipalign" -f 4 "$RUNNER_TEMP/source/base.apk" "$RUNNER_TEMP/source.apk"
-          "$sdk/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android "$RUNNER_TEMP/source.apk"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/source/fixture.p12" -storepass android -keypass android -alias fixture -keyalg RSA -dname "CN=Notification test" -validity 7
+          "$sdk/apksigner" sign --ks "$RUNNER_TEMP/source/fixture.p12" --ks-pass pass:android "$RUNNER_TEMP/source.apk"
           bash gradlew -PmirrorTestRelay -PmirrorTestPeer :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/receiver.apk"
       - name: Enable KVM

@@ -114,6 +114,12 @@ async function main() {
     await until(() => !received(),'Unpair left a mirrored alert')
     post('afterunlink'); await delay(1500); assert.equal(received(),'')
     console.log('PASS paired isolated Android installs, local approval, real background notification, local-only filter, reconnect and revoke')
+  } catch (error) {
+    for (const [role,ui] of [['sender',a],['receiver',b]]) {
+      if (ui) console.error(role, await ui.status().catch(() => ''), await ui.evaluate('document.getElementById("mirror-error").textContent').catch(() => ''))
+    }
+    console.error(shell('logcat','-b','crash','-d').slice(-4000))
+    throw error
   } finally { a?.close(); b?.close(); net.kill() }
 }
 main().catch(e => { console.error(e); process.exitCode=1 })
