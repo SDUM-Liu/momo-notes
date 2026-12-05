@@ -48,10 +48,17 @@ async function page(pkg) {
   const click = id => evaluate('document.getElementById(' + JSON.stringify(id) + ').click()')
   const value = id => evaluate('document.getElementById(' + JSON.stringify(id) + ').value')
   const status = () => evaluate('document.getElementById("mirror-status").textContent')
-  await until(() => evaluate('document.getElementById("notification-mirror")?.hidden === false'),'Notification UI unavailable')
-  await click('settings'); await click('settings-sync')
-  await evaluate('document.getElementById("notification-mirror").open = true')
-  return { evaluate, click, value, status, close: () => ws.close() }
+  await until(() => evaluate('document.body.dataset.mode === "note" && document.getElementById("note-date").textContent && !document.getElementById("notification-mirror").hidden'),'Note editor or notification UI unavailable')
+  async function openSettings() {
+    if (await evaluate('document.getElementById("sync-view").hidden')) {
+      if (await evaluate('document.getElementById("settings-view").hidden')) await click('settings')
+      await click('settings-sync')
+    }
+    await evaluate('document.getElementById("notification-mirror").open = true')
+    await until(status,'Notification settings did not load')
+  }
+  await openSettings()
+  return { evaluate, click, value, status, openSettings, close: () => ws.close() }
 }
 async function dialogTap(label) {
   await until(() => {
@@ -90,12 +97,14 @@ async function main() {
     a = await page(sender)
     await a.click('mirror-apps')
     await dialogTap('A Momo QA'); await dialogTap('保存')
+    await a.openSettings()
+    await until(() => a.evaluate('document.getElementById("mirror-apps").textContent.includes("已选 1")'),'The app choice was not saved')
     await a.evaluate('document.getElementById("mirror-input").value=' + JSON.stringify(code))
     await a.click('mirror-send')
     const proof = await until(async () => (await a.status()).match(/[0-9A-F]{8}/)?.[0],'Missing sender verification')
     post('beforeapproval')
     assert.equal(received(),'')
-    launch(receiver)
+    launch(receiver); await b.openSettings()
     await until(async () => (await b.status()).includes(proof),'Verification numbers do not match')
     await b.click('mirror-approve')
     await until(async () => (await b.status()).includes('正在接收'),'Peer was not approved')
@@ -110,13 +119,14 @@ async function main() {
       post('reconnected')
       return received().includes('reconnected')
     },'Could not reconnect in background',60000)
-    launch(receiver); await b.click('mirror-stop')
+    launch(receiver); await b.openSettings(); await b.click('mirror-stop')
     await until(() => !received(),'Unpair left a mirrored alert')
     post('afterunlink'); await delay(1500); assert.equal(received(),'')
     console.log('PASS paired isolated Android installs, local approval, real background notification, local-only filter, reconnect and revoke')
   } catch (error) {
     for (const [role,ui] of [['sender',a],['receiver',b]]) {
-      if (ui) console.error(role, await ui.status().catch(() => ''), await ui.evaluate('document.getElementById("mirror-error").textContent').catch(() => ''))
+      if (ui) console.error(role, await ui.status().catch(() => ''), await ui.evaluate('document.getElementById("mirror-error").textContent').catch(() => ''),
+        await ui.evaluate('window.Capacitor.Plugins.MomoMirror.state().then(({access,alerts,apps,role,running,status}) => ({access,alerts,apps,role,running,status,visible:!document.hidden,sync:!document.getElementById("sync-view").hidden}))').catch(() => ''))
     }
     console.error(shell('logcat','-b','crash','-d').slice(-4000))
     throw error
