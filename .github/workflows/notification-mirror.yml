@@ -26,9 +26,18 @@ jobs:
       - name: Build two isolated app installs and a notification source
         working-directory: android
         run: |
-          bash gradlew -PmirrorTestRelay :app:assembleDebug :app:assembleDebugAndroidTest
+          bash gradlew -PmirrorTestRelay :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/sender.apk"
-          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/source.apk"
+          sdk="$ANDROID_HOME/build-tools/36.0.0"
+          api="$ANDROID_HOME/platforms/android-36/android.jar"
+          fixture="../tests/android-notification-source"
+          mkdir -p "$RUNNER_TEMP/source/classes" "$RUNNER_TEMP/source/dex"
+          javac --release 8 -cp "$api" -d "$RUNNER_TEMP/source/classes" "$fixture/MirrorSampleActivity.java"
+          "$sdk/d8" --lib "$api" --min-api 28 --output "$RUNNER_TEMP/source/dex" "$RUNNER_TEMP/source/classes/io/github/sdumliu/momonotes/MirrorSampleActivity.class"
+          "$sdk/aapt2" link -I "$api" --manifest "$fixture/AndroidManifest.xml" --min-sdk-version 28 --target-sdk-version 36 -o "$RUNNER_TEMP/source/base.apk"
+          zip -jq "$RUNNER_TEMP/source/base.apk" "$RUNNER_TEMP/source/dex/classes.dex"
+          "$sdk/zipalign" -f 4 "$RUNNER_TEMP/source/base.apk" "$RUNNER_TEMP/source.apk"
+          "$sdk/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android "$RUNNER_TEMP/source.apk"
           bash gradlew -PmirrorTestRelay -PmirrorTestPeer :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/receiver.apk"
       - name: Enable KVM
