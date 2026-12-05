@@ -81,7 +81,7 @@ async function relay() {
 async function main() {
   let net = await relay(), a, b
   try {
-    for (const name of ['sender','receiver','source']) adb('install','-g',join(process.env.RUNNER_TEMP,name+'.apk'))
+    for (const name of ['sender','receiver','source']) adb('install','-t','-g',join(process.env.RUNNER_TEMP,name+'.apk'))
     adb('reverse','tcp:18877','tcp:18877')
     shell('cmd','notification','allow_listener',sender+'/'+sender+'.MirrorListener')
     b = await page(receiver)
