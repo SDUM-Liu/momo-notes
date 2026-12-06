@@ -38,7 +38,7 @@ for (const button of document.querySelectorAll('[data-icon]')) {
 }
 
 void $('mascot-perch').decode().catch(() => {})
-wireNotificationMirror(api)
+const scanNotificationInvite = wireNotificationMirror(api, () => showView('sync'))
 wirePrivateBook(api, enterPrivatePages)
 wireHandoff(api, saveBeforeSwitch, connectHostLink)
 for (const direction of ['export', 'import']) {
@@ -1197,6 +1197,11 @@ $('sync-mobile').onsubmit = event => {
 }
 
 function fillScannedPairing(data) {
+  if (scanNotificationInvite && data.trim().startsWith('momonotify1.')) {
+    scanNotificationInvite(data)
+    $('notification-mirror').scrollIntoView({ block: 'nearest' })
+    return
+  }
   try { parsePairing(data) } catch { throw new Error('这张二维码不是可用的桃桃主机配对码') }
   $('sync-pair-code').value = data.trim()
   $('sync-test-status').textContent = '已识别配对码，可以测试连接或开始同步。'

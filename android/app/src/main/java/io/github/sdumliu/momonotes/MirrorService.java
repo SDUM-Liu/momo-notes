@@ -81,15 +81,27 @@ public final class MirrorService extends Service {
                 @Override public void onMessage(WebSocket ws, String text) {
                     if (text.length() <= 32768) handler.post(() -> { if (ws == socket) handle(text); });
                 }
-                @Override public void onFailure(WebSocket ws, Throwable e, Response response) { handler.post(() -> lost(ws)); }
+                @Override public void onFailure(WebSocket ws, Throwable e, Response response) {
+                    int code = response == null ? 0 : response.code();
+                    handler.post(() -> {
+                        if (ws != socket || binding == null) return;
+                        String reason = !binding.receiver() && code == 503 ? "接收手机尚未连上通知服务，正在重试"
+                            : !binding.receiver() && code == 403 ? "接收端未接受此配对码，请核对是否为当前通知配对码"
+                            : "无法连接通知服务，正在重试";
+                        lost(ws,reason);
+                    });
+                }
                 @Override public void onClosing(WebSocket ws, int code, String reason) { ws.close(code,null); handler.post(() -> lost(ws)); }
                 @Override public void onClosed(WebSocket ws, int code, String reason) { handler.post(() -> lost(ws)); }
             });
         } catch (Exception e) { lost(socket); }
     }
     private void lost(WebSocket ws) {
+        lost(ws,"连接中断，正在等待另一台手机在线并重连");
+    }
+    private void lost(WebSocket ws, String reason) {
         if (ws != socket || binding == null) return;
-        socket = null; clearSession(); state("连接中断，正在等待另一台手机在线并重连");
+        socket = null; clearSession(); state(reason);
         handler.removeCallbacks(retry); handler.postDelayed(retry,backoff);
         backoff = Math.min(30000,backoff * 2);
     }
@@ -110,7 +122,7 @@ public final class MirrorService extends Service {
                 transportKey = MirrorKeys.channel(binding.ownPrivate,binding.remote);
                 challenge = MirrorKeys.encode(MirrorKeys.random(24));
                 send(new JSONObject().put("type","hello").put("challenge",challenge));
-                state("等待接收手机确认"); return;
+                state("配对请求已发送，请在接收手机核对校验码并点「两端校验码一致，允许配对」"); return;
             }
             String from = frame.optString("peer");
             if (kind.equals("leave") && from.equals(peer)) { clearSession(); state("等待发送手机重新连接"); return; }

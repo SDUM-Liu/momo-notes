@@ -95,11 +95,27 @@ async function main() {
     await b.click('mirror-receive')
     const code = await until(() => b.value('mirror-code'),'No receiving QR')
     a = await page(sender)
+    // Exercise the camera result handler with the receiver's real invitation.
+    // The emulator has no physical QR target. Only the camera return is substituted.
+    await a.evaluate(`(() => {
+      const cap = window.Capacitor, native = cap.nativePromise;
+      cap.nativePromise = function(plugin, method, options) {
+        if (plugin === 'CapacitorBarcodeScanner' && method === 'scanBarcode') {
+          cap.nativePromise = native;
+          return Promise.resolve({ScanResult:${JSON.stringify(code)}});
+        }
+        return native.apply(this,arguments);
+      };
+    })()`)
+    await a.click('mirror-scan')
+    await until(async () => (await a.value('mirror-input')) === code, 'Camera result did not reach notification pairing')
+    await a.click('mirror-send')
+    await until(() => a.evaluate('document.getElementById("mirror-error").textContent.includes("选择共享应用")'), 'Missing app selection did not explain the next step')
     await a.click('mirror-apps')
     await dialogTap('A Momo QA'); await dialogTap('保存')
     await a.openSettings()
     await until(() => a.evaluate('document.getElementById("mirror-apps").textContent.includes("已选 1")'),'The app choice was not saved')
-    await a.evaluate('document.getElementById("mirror-input").value=' + JSON.stringify(code))
+    assert.equal(await a.value('mirror-input'),code,'App selection lost the scanned invite')
     await a.click('mirror-send')
     const proof = await until(async () => (await a.status()).match(/[0-9A-F]{8}/)?.[0],'Missing sender verification')
     post('beforeapproval')

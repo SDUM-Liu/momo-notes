@@ -30,15 +30,17 @@ public final class MomoMirrorPlugin extends Plugin {
     @PluginMethod public void state(PluginCall call) {
         ui(call,() -> {
             MirrorService live = MirrorService.live;
-            MirrorBinding b = live != null ? live.currentBinding() : MirrorBinding.load(getContext());
+            MirrorBinding b = live == null ? null : live.currentBinding();
+            boolean running = b != null;
+            if (!running) b = MirrorBinding.load(getContext());
             JSObject o = new JSObject().put("access",MirrorListener.access(getContext())).put("alerts",alerts())
                 .put("apps",sources().size()).put("role",b == null ? "" : b.role);
             if (b != null) {
                 o.put("code",b.code()).put("fingerprint",b.receiver() ? "" : MirrorService.fingerprint(b.ownPublic));
-                String status = live == null ? "后台服务已停止" : live.status;
+                String status = running ? live.status : "已保存配对信息，可恢复后台连接";
                 if (b.receiver() && b.remote.isEmpty() && !b.inviting()) status = "配对码已过期，请停止并重新生成";
                 if (!b.receiver() && !MirrorListener.access(getContext())) status = "通知使用权已关闭，已暂停共享";
-                o.put("running",live != null).put("status",status).put("pending",live == null || !b.inviting() ? "" : live.pending);
+                o.put("running",running).put("status",status).put("pending",!running || !b.inviting() ? "" : live.pending);
             }
             call.resolve(o);
         });
@@ -105,8 +107,10 @@ public final class MomoMirrorPlugin extends Plugin {
                 if (!role.equals("send") && !role.equals("receive")) throw new IllegalArgumentException("请选择通知角色");
                 b = MirrorBinding.create(role.equals("receive") ? null : call.getString("code",""));
             }
-            if (!b.receiver() && (!MirrorListener.access(getContext()) || sources().isEmpty()))
-                throw new IllegalStateException("请先授权通知使用权，并选择要共享的应用");
+            if (!b.receiver() && !MirrorListener.access(getContext()))
+                throw new IllegalStateException("请开启发送端通知使用权，返回后再点共享。");
+            if (!b.receiver() && sources().isEmpty())
+                throw new IllegalStateException("请点「选择共享应用」，至少选中一个应用并保存，再点共享。");
             b.save(getContext()); MirrorService.start(getContext()); call.resolve();
         });
     }
