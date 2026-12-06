@@ -300,8 +300,7 @@
         <button id="ai-back" type="button" class="quiet">返回</button>
       </header>
       <div class="chat-modes" aria-label="回答方式">
-        <button id="ai-mode-codex" type="button" aria-pressed="true">对话</button>
-        <button id="ai-mode-work" type="button" aria-pressed="false">电脑任务</button>
+        <button id="ai-mode-codex" type="button" aria-pressed="true">Codex</button>
         <button id="ai-mode-notes" type="button" aria-pressed="false">便签问答</button>
       </div>
       <div id="chat-model-bar" class="chat-models">
@@ -339,7 +338,7 @@
         <button id="codex-more" type="button" class="quiet" hidden>更多会话</button>
       </aside>
       <div id="codex-pane" class="chat-pane">
-        <div id="codex-task-tools" hidden>
+        <div id="codex-task-tools">
           <button id="codex-display-check" class="quiet" type="button">检查黑屏记录</button>
         </div>
         <div id="codex-conversation-bar" hidden>
@@ -360,7 +359,7 @@
         <p id="codex-activity" class="chat-status" role="status" hidden></p>
         <p id="codex-status" class="chat-status" role="status"></p>
         <form id="codex-form" class="chat-composer">
-          <textarea id="codex-prompt" rows="2" required maxlength="12000" aria-label="消息" placeholder="给桃桃 AI 发消息"></textarea>
+          <textarea id="codex-prompt" rows="2" required maxlength="12000" aria-label="消息" placeholder="给 Codex 发消息或交代任务"></textarea>
           <button id="codex-send" type="submit" class="chat-send" data-icon="arrow-up" aria-label="发送"></button>
           <button id="codex-stop" type="button" class="chat-send" data-icon="square" aria-label="停止" hidden></button>
         </form>

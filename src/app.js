@@ -1282,15 +1282,13 @@ $('settings-form').onsubmit = async event => {
 }
 
 let chatBack = 'note'
-function chatMode(notes, work = false) {
-  $('ai-mode-codex').setAttribute('aria-pressed', String(!notes && !work))
-  $('ai-mode-work').setAttribute('aria-pressed', String(work))
+function chatMode(notes) {
+  $('ai-mode-codex').setAttribute('aria-pressed', String(!notes))
   $('ai-mode-notes').setAttribute('aria-pressed', String(notes))
   $('codex-pane').hidden = notes
   $('note-ai-pane').hidden = !notes
   $('codex-drawer-toggle').hidden = $('codex-new').hidden = notes
   $('chat-model-bar').hidden = notes && $('ai-provider').value === 'api'
-  codexView.work(work)
   if (notes) codexView.drawer(false)
 }
 function openChat(back) {
@@ -1319,7 +1317,6 @@ $('ai-setup-docs').onclick = async () => {
   }
 }
 $('ai-mode-codex').onclick = () => chatMode(false)
-$('ai-mode-work').onclick = () => chatMode(false, true)
 $('ai-mode-notes').onclick = $('ai-provider').onchange = () => chatMode(true)
 const questionRequest = () => ({
   question: $('prompt').value.trim(), scope: $('scope').value, date: currentDate,

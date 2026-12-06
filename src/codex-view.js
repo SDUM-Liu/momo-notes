@@ -118,7 +118,6 @@ export function wireCodex(api, errorMessage, routeToNotes) {
   let scope = 0
   let listRequest = 0
   let retryOlder = false
-  let taskMode = false
   const scroll = $('codex-messages')
   const promptBox = $('codex-prompt')
   const bottom = () => { scroll.scrollTop = scroll.scrollHeight }
@@ -152,7 +151,7 @@ export function wireCodex(api, errorMessage, routeToNotes) {
       const row = document.createElement('div')
       row.className = 'chat-message' + (message.role === '你' ? ' from-user' : '')
       const role = document.createElement('strong')
-      role.textContent = message.role === 'Codex' ? '桃桃 AI' : message.role
+      role.textContent = message.role
       row.append(role, document.createTextNode(message.text))
       return row
     }))
@@ -390,7 +389,7 @@ export function wireCodex(api, errorMessage, routeToNotes) {
     const report = $('codex-display-report')
     button.disabled = true
     report.textContent = '正在读取电脑的显示设备和系统事件…'
-    report.hidden = !taskMode
+    report.hidden = false
     bottom()
     void api.codex('display-check').then(result => {
       if (before === scope) report.textContent = result
@@ -399,18 +398,18 @@ export function wireCodex(api, errorMessage, routeToNotes) {
     }).finally(() => {
       if (before !== scope) return
       button.disabled = false
-      if (taskMode) bottom()
+      bottom()
     })
   }
 
   function drawActivity(job) {
     const activity = $('codex-activity')
-    activity.hidden = !job.taskMode
-    activity.textContent = job.awaitingApproval ? '等待电脑端确认权限'
+    const status = job.awaitingApproval ? '等待电脑端确认权限'
       : job.runningCommand && job.status === 'running' ? '正在电脑上运行命令'
-        : job.commandsRun ? '电脑已运行 ' + job.commandsRun + ' 条命令'
-          : job.commandDeclined ? '命令未获授权' : job.status === 'running' ? '正在等待电脑端工具'
-            : '这次没有命令执行记录'
+        : job.commandDeclined ? '命令未获授权'
+          : job.commandsRun ? '电脑已运行 ' + job.commandsRun + ' 条命令' : ''
+    activity.textContent = status
+    activity.hidden = !status
   }
 
   function draw(job) {
@@ -450,7 +449,7 @@ export function wireCodex(api, errorMessage, routeToNotes) {
       })
       return
     }
-    if (!prompt || (!taskMode && !select.value && routeToNotes(prompt))) {
+    if (!prompt || (!select.value && routeToNotes(prompt))) {
       if (prompt) promptBox.value = ''
       return
     }
@@ -460,7 +459,7 @@ export function wireCodex(api, errorMessage, routeToNotes) {
       let accepted = false
       try {
         const result = await observe(async () => {
-          const job = await api.codex('send', { id: select.value || null, prompt, taskMode, ...model.options() })
+          const job = await api.codex('send', { id: select.value || null, prompt, ...model.options() })
           accepted = true
           if (before === scope && promptBox.value.trim() === prompt) promptBox.value = ''
           return job
@@ -482,12 +481,6 @@ export function wireCodex(api, errorMessage, routeToNotes) {
   }
   return {
     open, model, drawer,
-    work(enabled) {
-      taskMode = enabled
-      $('codex-task-tools').hidden = !enabled
-      $('codex-display-report').hidden = !enabled || !$('codex-display-report').textContent
-      promptBox.placeholder = enabled ? '让电脑执行或检查什么？' : '给桃桃 AI 发消息'
-    },
     reset() {
       ++scope
       ++request
