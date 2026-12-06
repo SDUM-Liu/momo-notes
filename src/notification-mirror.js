@@ -49,6 +49,12 @@ export function wireNotificationMirror(api, showSync) {
       if (s.role) el('input').value = ''
       fingerprint = s.pending || ''
       status()
+      el('radio').hidden = !s.role || !s.bluetoothSupported
+      el('radio-hint').textContent = s.role === 'receive'
+        ? '先在系统蓝牙设置中配对两台手机，再允许桃桃访问附近设备。发送手机靠近后会优先通过蓝牙连接。'
+        : '在系统蓝牙设置中配对两台手机，然后选择接收手机。蓝牙断开后会自动切换到互联网。'
+      el('radio-setup').hidden = s.role === 'receive' && s.bluetoothAllowed
+      el('radio-setup').textContent = s.role === 'receive' ? '允许蓝牙连接' : s.bluetoothSelected ? '更换接收手机的蓝牙设备' : '选择接收手机的蓝牙设备'
       el('alerts').hidden = s.alerts
       el('background').hidden = s.backgroundAllowed !== false
       el('source').hidden = s.role === 'receive'
@@ -84,6 +90,8 @@ export function wireNotificationMirror(api, showSync) {
   }
   action('alerts', () => mirror.enableAlerts())
   action('background', () => mirror.allowBackground())
+  action('radio-settings', () => mirror.bluetoothSettings())
+  action('radio-setup', () => mirror.setupBluetooth())
   action('access', () => mirror.openAccess())
   action('apps', () => mirror.chooseApps())
   action('scan', async () => {

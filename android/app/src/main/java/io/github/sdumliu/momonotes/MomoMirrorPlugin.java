@@ -1,6 +1,7 @@
 package io.github.sdumliu.momonotes;
 
 import android.Manifest;
+import android.bluetooth.*;
 import android.app.NotificationManager;
 import android.content.*;
 import android.content.pm.*;
@@ -14,7 +15,8 @@ import com.getcapacitor.annotation.*;
 import java.util.*;
 
 @CapacitorPlugin(name="MomoMirror", permissions={
-    @Permission(alias="alerts", strings={Manifest.permission.POST_NOTIFICATIONS})
+    @Permission(alias="alerts", strings={Manifest.permission.POST_NOTIFICATIONS}),
+    @Permission(alias="bluetooth", strings={Manifest.permission.BLUETOOTH_CONNECT})
 })
 public final class MomoMirrorPlugin extends Plugin {
     private interface Action { void run() throws Exception; }
@@ -41,6 +43,9 @@ public final class MomoMirrorPlugin extends Plugin {
                 .put("defaultAll",selected == null).put("apps",selected == null ? 0 : selected.size())
                 .put("role",b == null ? "" : b.role);
             if (b != null) {
+                o.put("bluetoothSupported",MirrorBluetooth.adapter(getContext()) != null);
+                o.put("bluetoothAllowed",MirrorBluetooth.permitted(getContext()));
+                o.put("bluetoothSelected",getContext().getSharedPreferences("mirror-bluetooth",Context.MODE_PRIVATE).contains(b.room));
                 o.put("code",b.code()).put("fingerprint",b.receiver() ? "" : MirrorService.fingerprint(b.ownPublic));
                 String status = running ? live.status : "已保存配对信息，可恢复后台连接";
                 if (b.receiver() && b.remote.isEmpty() && !b.inviting()) status = "配对码已过期，请停止并重新生成";
@@ -70,6 +75,39 @@ public final class MomoMirrorPlugin extends Plugin {
     }
     @PluginMethod public void openAccess(PluginCall call) {
         ui(call,() -> { getActivity().startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); call.resolve(); });
+    }
+    @PluginMethod public void bluetoothSettings(PluginCall call) {
+        ui(call,() -> { getActivity().startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)); call.resolve(); });
+    }
+    @PluginMethod public void setupBluetooth(PluginCall call) {
+        if (!MirrorBluetooth.permitted(getContext())) requestPermissionForAlias("bluetooth",call,"bluetoothResult");
+        else bluetoothResult(call);
+    }
+    @PermissionCallback private void bluetoothResult(PluginCall call) {
+        ui(call,() -> {
+            if (!MirrorBluetooth.permitted(getContext())) throw new IllegalStateException("请在桃桃的应用权限中允许「附近的设备」，互联网连接仍可使用。");
+            MirrorBinding b = MirrorBinding.load(getContext());
+            if (b == null) throw new IllegalStateException("请先建立通知配对");
+            BluetoothAdapter adapter = MirrorBluetooth.adapter(getContext());
+            if (adapter == null || !adapter.isEnabled()) throw new IllegalStateException("请先打开系统蓝牙");
+            if (b.receiver()) {
+                if (MirrorService.live != null) MirrorService.live.startBluetooth();
+                call.resolve(); return;
+            }
+            List<BluetoothDevice> devices = new ArrayList<>(adapter.getBondedDevices());
+            if (devices.isEmpty()) throw new IllegalStateException("请先在系统蓝牙设置里将两台手机配对，再选择接收手机");
+            String[] labels = new String[devices.size()];
+            for (int i=0;i<labels.length;i++) {
+                BluetoothDevice d = devices.get(i);
+                labels[i] = (d.getName() == null ? "蓝牙设备" : d.getName()) + " · " + d.getAddress();
+            }
+            new AlertDialog.Builder(getActivity()).setTitle("选择已配对的接收手机").setItems(labels,(dialog,i) -> {
+                getContext().getSharedPreferences("mirror-bluetooth",Context.MODE_PRIVATE).edit()
+                    .putString(b.room,devices.get(i).getAddress()).apply();
+                if (MirrorService.live != null) MirrorService.live.bluetoothChanged();
+                call.resolve();
+            }).setNegativeButton("取消",(dialog,which) -> call.resolve()).setOnCancelListener(dialog -> call.resolve()).show();
+        });
     }
     @PluginMethod public void allowBackground(PluginCall call) {
         ui(call,() -> {

@@ -202,6 +202,11 @@
             <label>通知配对码 · 十分钟有效<input id="mirror-code" readonly></label>
           </div>
           <p id="mirror-status" role="status"></p>
+          <div id="mirror-radio" hidden>
+            <p id="mirror-radio-hint"></p>
+            <button id="mirror-radio-settings" type="button" class="quiet">打开系统蓝牙配对</button>
+            <button id="mirror-radio-setup" type="button" class="quiet">启用蓝牙优先</button>
+          </div>
           <button id="mirror-approve" type="button" class="primary" hidden>两端校验码一致，允许配对</button>
           <button id="mirror-resume" type="button" class="quiet" hidden>恢复后台连接</button>
           <button id="mirror-stop" type="button" class="quiet" hidden>停止并解绑</button>

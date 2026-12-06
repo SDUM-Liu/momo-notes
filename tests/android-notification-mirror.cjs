@@ -4,6 +4,7 @@ const { spawn, execFileSync } = require('node:child_process')
 const { once } = require('node:events')
 const { setTimeout: delay } = require('node:timers/promises')
 const { resolve, join } = require('node:path')
+const tcp = require('node:net')
 const WS = require('../relay/node_modules/ws')
 const sender = 'io.github.sdumliu.momonotes'
 const receiver = sender + '.mirrorpeer'
@@ -89,8 +90,29 @@ async function relay() {
   await once(proc.stdout,'data'); return proc
 }
 
+async function radioBridge(port) {
+  const clients = new Set()
+  const bridge = tcp.createServer(socket => {
+    const peer = tcp.connect(port,'127.0.0.1')
+    clients.add(socket)
+    socket.on('close',() => { clients.delete(socket); peer.destroy() })
+    peer.on('close',() => socket.destroy())
+    socket.on('error',() => peer.destroy())
+    peer.on('error',() => socket.destroy())
+    socket.pipe(peer).pipe(socket)
+  })
+  bridge.listen(18880,'127.0.0.1')
+  await once(bridge,'listening')
+  return async () => {
+    const done = once(bridge,'close')
+    bridge.close()
+    for (const socket of clients) socket.destroy()
+    await done
+  }
+}
+
 async function main() {
-  let net = await relay(), a, b
+  let net = await relay(), a, b, stopRadio
   try {
     for (const name of ['sender','receiver','source']) adb('install','-t','-g',join(process.env.RUNNER_TEMP,name+'.apk'))
     adb('reverse','tcp:18877','tcp:18877')
@@ -125,6 +147,19 @@ async function main() {
     shell('input','keyevent','KEYCODE_HOME')
     post('backgrounddelivery')
     await until(() => received().includes('backgrounddelivery'),'Missing notification while both apps backgrounded')
+    const radioPort = Number(adb('forward','tcp:0','tcp:18882'))
+    adb('reverse','tcp:18880','tcp:18880')
+    stopRadio = await radioBridge(radioPort)
+    await until(() => /蓝牙直连.*正在共享/.test(senderIndicator()),'Internet did not upgrade to the authenticated radio stream',65000)
+    const relayDown = once(net,'exit'); net.kill(); await relayDown
+    post('radioonly')
+    await until(() => received().includes('radioonly'),'Notification required internet while using the local stream')
+    net = await relay()
+    await stopRadio(); stopRadio = null
+    await until(() => /互联网.*正在共享/.test(senderIndicator()),'Radio loss did not fall back to Internet',65000)
+    post('backoninternet')
+    await until(() => received().includes('backoninternet'),'No notification after radio loss')
+    console.log('PASS Internet to authenticated local stream, relay-free delivery, automatic Internet fallback')
     post('localonly',true); await delay(1500)
     assert(!received().includes('localonly'))
     for (const pkg of [sender,receiver,sample]) shell('dumpsys','deviceidle','whitelist','+'+pkg)
@@ -169,7 +204,7 @@ async function main() {
     console.error(shell('logcat','-b','crash','-d').slice(-4000))
     console.error(shell('logcat','-d','-s','MomoMirror:D').slice(-4000))
     throw error
-  } finally { a?.close(); b?.close(); net.kill() }
+  } finally { await stopRadio?.(); a?.close(); b?.close(); net.kill() }
 }
 main().catch(e => { console.error(e); process.exitCode=1 })
 

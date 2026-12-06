@@ -1,6 +1,8 @@
 package io.github.sdumliu.momonotes;
 
 import android.app.*;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.content.*;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -15,7 +17,7 @@ import okhttp3.*;
 import org.json.JSONObject;
 
 /** One foreground connection. All protocol and binding transitions run on the main looper. */
-public final class MirrorService extends Service {
+public final class MirrorService extends Service implements MirrorBluetooth.Events {
     static final String STATUS = "notification-link", MESSAGES = "phone-messages", STOP = "momo.notification.UNPAIR";
     private static final int SERVICE_ID = 941;
     static MirrorService live;
@@ -24,6 +26,15 @@ public final class MirrorService extends Service {
         .pingInterval(25,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build();
     private MirrorBinding binding;
     private WebSocket socket;
+    private MirrorBluetooth bluetooth;
+    private String bluetoothPeer = "";
+    private final Runnable tryRadio = this::startBluetooth;
+    private long radioBackoff = 5000;
+    private final BroadcastReceiver radioChanges = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (bluetooth == null) { radioBackoff = 5000; startBluetooth(); }
+        }
+    };
     private long backoff = 1500, sequence;
     private String peer = "", senderKey = "", challenge = "", session = "";
     private SecretKey transportKey;
@@ -56,6 +67,7 @@ public final class MirrorService extends Service {
         @Override public void onAvailable(Network next) {
             if (next.equals(activeNetwork)) return;
             activeNetwork = next;
+            if (usingBluetooth()) return;
             resetSocket();
             backoff = 1500;
             connect();
@@ -63,6 +75,7 @@ public final class MirrorService extends Service {
         @Override public void onLost(Network old) {
             if (!old.equals(activeNetwork)) return;
             activeNetwork = null;
+            if (usingBluetooth()) return;
             resetSocket();
             if (binding != null) state("网络已断开，联网后会自动恢复通知互联");
         }
@@ -74,6 +87,7 @@ public final class MirrorService extends Service {
     static void start(Context c) { c.startForegroundService(new Intent(c, MirrorService.class)); }
     static void unpair(Context c) {
         MirrorBinding.clear(c);
+        c.getSharedPreferences("mirror-bluetooth",MODE_PRIVATE).edit().clear().apply();
         if (live != null) live.shutdownLink();
         c.stopService(new Intent(c,MirrorService.class));
         NotificationManager nm = c.getSystemService(NotificationManager.class);
@@ -94,7 +108,8 @@ public final class MirrorService extends Service {
             .addAction(0,"停止并解绑",stop).build();
     }
     private void state(String value) {
-        status = value;
+        status = usingBluetooth() ? "蓝牙直连 · " + value
+            : socket != null && !session.isEmpty() ? "互联网 · " + value : value;
         if (BuildConfig.DEBUG) android.util.Log.d("MomoMirror",value);
         getSystemService(NotificationManager.class).notify(SERVICE_ID,indicator());
     }
@@ -104,6 +119,9 @@ public final class MirrorService extends Service {
         recoveryCpu.setReferenceCounted(false);
         String action = getPackageName() + ".MIRROR_RETRY";
         ContextCompat.registerReceiver(this,wakeReceiver,new IntentFilter(action),ContextCompat.RECEIVER_NOT_EXPORTED);
+        IntentFilter radioEvents = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+        radioEvents.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+        ContextCompat.registerReceiver(this,radioChanges,radioEvents,ContextCompat.RECEIVER_EXPORTED);
         wakeRetry = PendingIntent.getBroadcast(this,0,new Intent(action).setPackage(getPackageName()),PendingIntent.FLAG_IMMUTABLE);
     }
     private void recoveryWindow() {
@@ -132,10 +150,62 @@ public final class MirrorService extends Service {
                 connectivity = manager;
             }
             if (socket == null) connect();
+            startBluetooth();
             return START_STICKY;
         } catch (Exception e) { stopSelf(); return START_NOT_STICKY; }
     }
     MirrorBinding currentBinding() { return binding; }
+    private boolean usingBluetooth() { return !bluetoothPeer.isEmpty(); }
+    void startBluetooth() {
+        handler.removeCallbacks(tryRadio);
+        if (binding == null || bluetooth != null || !MirrorBluetooth.permitted(this)) return;
+        String address = getSharedPreferences("mirror-bluetooth",MODE_PRIVATE).getString(binding.room,"");
+        try {
+            MirrorRadio radio = new MirrorRadio(this);
+            if (radio.available(binding.receiver(),address)) {
+                bluetooth = new MirrorBluetooth(handler,this,radio);
+                bluetooth.start(binding,address);
+                return;
+            }
+        } catch (SecurityException denied) { return; }
+        if (!binding.receiver() && address.isEmpty()) return;
+        handler.postDelayed(tryRadio,30000);
+    }
+    void bluetoothChanged() {
+        if (bluetooth != null) { bluetooth.close(); closed(bluetooth); }
+        startBluetooth();
+    }
+    @Override public void opened(MirrorBluetooth link, String identity) {
+        if (link != bluetooth || binding == null) return;
+        if (binding.remote.isEmpty() ? !binding.inviting() : !binding.remote.equals(identity)) { link.close(); return; }
+        resetSocket();
+        radioBackoff = 5000;
+        bluetoothPeer = identity;
+        handle("{\"kind\":\"ready\"}");
+    }
+    @Override public void packet(MirrorBluetooth link, String packet) {
+        if (link != bluetooth || !usingBluetooth()) return;
+        try {
+            if (!bluetoothPeer.equals(new JSONObject(packet).optString("pub"))) return;
+            handle(new JSONObject().put("kind","data").put("peer","bluetooth").put("packet",packet).toString());
+        } catch (Exception malformed) { link.close(); }
+    }
+    @Override public void closed(MirrorBluetooth link) {
+        if (link != bluetooth) return;
+        bluetooth = null;
+        if (usingBluetooth()) {
+            bluetoothPeer = ""; clearSession(); backoff = 1500;
+            recoveryWindow(); connect();
+        }
+        if (binding != null) {
+            handler.postDelayed(tryRadio,radioBackoff);
+            radioBackoff = Math.min(radioBackoff * 2,60000);
+        }
+    }
+    private void cancelTransport() {
+        if (usingBluetooth()) bluetooth.close();
+        else if (socket != null) socket.cancel();
+    }
     @Override public IBinder onBind(Intent intent) { return null; }
 
     private void clearSession() {
@@ -151,14 +221,14 @@ public final class MirrorService extends Service {
     }
     private void sendHello() {
         handler.removeCallbacks(helloRetry);
-        if (socket == null || challenge.isEmpty() || !session.isEmpty()) return;
+        if ((!usingBluetooth() && socket == null) || challenge.isEmpty() || !session.isEmpty()) return;
         try {
             send(new JSONObject().put("type","hello").put("challenge",challenge));
-        } catch (Exception e) { socket.cancel(); return; }
+        } catch (Exception e) { cancelTransport(); return; }
         handler.postDelayed(helloRetry,15000);
     }
     private void connect() {
-        if (binding == null || socket != null) return;
+        if (binding == null || socket != null || usingBluetooth()) return;
         handler.removeCallbacks(retry);
         try {
             state("正在连接通知服务");
@@ -201,6 +271,10 @@ public final class MirrorService extends Service {
     private void send(JSONObject data) throws Exception {
         JSONObject packet = new JSONObject().put("pub",binding.ownPublic).put("box",MirrorKeys.seal(transportKey,
             binding.receiver() ? "receiver" : "sender",data.toString()));
+        if (usingBluetooth()) {
+            if (!bluetooth.send(packet.toString())) throw new java.io.IOException("Bluetooth disconnected");
+            return;
+        }
         JSONObject frame = new JSONObject().put("kind","data").put("packet",packet.toString());
         if (binding.receiver()) frame.put("peer",peer);
         if (socket == null || !socket.send(frame.toString())) throw new java.io.IOException("Connection closed");
@@ -288,7 +362,7 @@ public final class MirrorService extends Service {
         } catch (Exception ignored) { }
     }
     private void flushOutbox() {
-        if (session.isEmpty() || socket == null) return;
+        if (session.isEmpty() || (!usingBluetooth() && socket == null)) return;
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (!MirrorListener.access(this) || !nm.areNotificationsEnabled()
                 || nm.getNotificationChannel(STATUS).getImportance() == NotificationManager.IMPORTANCE_NONE) {
@@ -305,7 +379,7 @@ public final class MirrorService extends Service {
                     if (BuildConfig.DEBUG) android.util.Log.d("MomoMirror","Notification submitted");
                     if (receipts) continue;
                 }
-                catch (Exception closed) { socket.cancel(); return; }
+                catch (Exception closed) { cancelTransport(); return; }
             }
             entries.remove();
         }
@@ -322,10 +396,13 @@ public final class MirrorService extends Service {
         getSystemService(NotificationManager.class).notify("momo-mirror",id.hashCode(),n);
     }
     private void shutdownLink() {
+        if (bluetooth != null) bluetooth.close();
+        bluetooth = null; bluetoothPeer = "";
         connected();
         binding = null; previouslyConnected = false; outbox.clear(); resetSocket(); handler.removeCallbacksAndMessages(null);
     }
     @Override public void onDestroy() {
+        unregisterReceiver(radioChanges);
         unregisterReceiver(wakeReceiver);
         if (connectivity != null) connectivity.unregisterNetworkCallback(networks);
         shutdownLink(); live = null; network.dispatcher().executorService().shutdown();
