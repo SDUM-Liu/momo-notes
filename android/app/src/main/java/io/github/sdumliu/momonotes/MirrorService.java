@@ -6,6 +6,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.os.*;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 import java.util.LinkedHashMap;
 import java.util.Iterator;
 import java.util.concurrent.TimeUnit;
@@ -27,10 +28,22 @@ public final class MirrorService extends Service {
     private String peer = "", senderKey = "", challenge = "", session = "";
     private SecretKey transportKey;
     private boolean previouslyConnected;
+    private boolean receipts;
+    private PowerManager.WakeLock recoveryCpu;
+    private long lastRecovery = -300000;
+    private PendingIntent wakeRetry;
+    private boolean wakeScheduled;
+    private final BroadcastReceiver wakeReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            wakeScheduled = false;
+            if (binding != null && socket == null) { recoveryWindow(); connect(); }
+        }
+    };
     private final LinkedHashMap<String,QueuedNotification> outbox = new LinkedHashMap<>();
     private static final class QueuedNotification {
         final String source;
         final JSONObject message;
+        String sentSession = "";
         final long time = SystemClock.elapsedRealtime();
         QueuedNotification(String source, JSONObject message) { this.source = source; this.message = message; }
     }
@@ -82,9 +95,28 @@ public final class MirrorService extends Service {
     }
     private void state(String value) {
         status = value;
+        if (BuildConfig.DEBUG) android.util.Log.d("MomoMirror",value);
         getSystemService(NotificationManager.class).notify(SERVICE_ID,indicator());
     }
-    @Override public void onCreate() { super.onCreate(); live = this; channels(this); }
+    @Override public void onCreate() {
+        super.onCreate(); live = this; channels(this);
+        recoveryCpu = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"MomoNotes:mirror-reconnect");
+        recoveryCpu.setReferenceCounted(false);
+        String action = getPackageName() + ".MIRROR_RETRY";
+        ContextCompat.registerReceiver(this,wakeReceiver,new IntentFilter(action),ContextCompat.RECEIVER_NOT_EXPORTED);
+        wakeRetry = PendingIntent.getBroadcast(this,0,new Intent(action).setPackage(getPackageName()),PendingIntent.FLAG_IMMUTABLE);
+    }
+    private void recoveryWindow() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastRecovery < 300000 || recoveryCpu.isHeld()) return;
+        lastRecovery = now;
+        recoveryCpu.acquire(45000);
+    }
+    private void connected() {
+        if (recoveryCpu.isHeld()) recoveryCpu.release();
+        getSystemService(AlarmManager.class).cancel(wakeRetry);
+        wakeScheduled = false;
+    }
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         if (intent != null && STOP.equals(intent.getAction())) { unpair(this); return START_NOT_STICKY; }
         try {
@@ -108,7 +140,7 @@ public final class MirrorService extends Service {
 
     private void clearSession() {
         handler.removeCallbacks(helloRetry);
-        peer = senderKey = challenge = session = pending = ""; transportKey = null; sequence = 0;
+        peer = senderKey = challenge = session = pending = ""; transportKey = null; sequence = 0; receipts = false;
     }
     private void resetSocket() {
         handler.removeCallbacks(retry);
@@ -157,6 +189,12 @@ public final class MirrorService extends Service {
     private void lost(WebSocket ws, String reason) {
         if (ws != socket || binding == null) return;
         socket = null; clearSession(); state(reason);
+        recoveryWindow();
+        if (!wakeScheduled) {
+            getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime()+60000,wakeRetry);
+            wakeScheduled = true;
+        }
         handler.removeCallbacks(retry); handler.postDelayed(retry,backoff);
         backoff = Math.min(30000,backoff * 2);
     }
@@ -205,10 +243,15 @@ public final class MirrorService extends Service {
                 if (!nonce.matches("[A-Za-z0-9_-]{32}")) return;
                 handler.removeCallbacks(helloRetry);
                 session = nonce; state("已连接，正在共享所选应用的新通知");
-                previouslyConnected = true; flushOutbox();
+                receipts = data.optBoolean("receipts"); previouslyConnected = true; flushOutbox(); connected();
+            } else if (!binding.receiver() && type.equals("delivered") && !session.isEmpty() && session.equals(data.optString("session"))) {
+                String id = data.optString("id");
+                QueuedNotification item = outbox.get(id);
+                if (item != null && session.equals(item.sentSession) && item.message.optLong("seq") == data.getLong("seq")) outbox.remove(id);
             } else if (binding.receiver() && !binding.remote.isEmpty() && type.equals("message") && !session.isEmpty()
                     && session.equals(data.getString("session")) && data.getLong("seq") > sequence) {
                 sequence = data.getLong("seq"); display(data);
+                send(new JSONObject().put("type","delivered").put("session",session).put("seq",sequence).put("id",data.getString("id")));
             }
         } catch (Exception ignored) { /* Malformed or unauthenticated frames never reach Android notifications. */ }
     }
@@ -222,10 +265,11 @@ public final class MirrorService extends Service {
     private void acknowledge() throws Exception {
         session = MirrorKeys.encode(MirrorKeys.random(24)); sequence = 0;
         sendAcknowledgement();
+        connected();
         state("已连接，正在接收另一台手机的新通知");
     }
     private void sendAcknowledgement() throws Exception {
-        send(new JSONObject().put("type","ack").put("session",session).put("challenge",challenge));
+        send(new JSONObject().put("type","ack").put("session",session).put("challenge",challenge).put("receipts",true));
     }
     void forward(String pkg, String id, String label, String title, String body) {
         if (binding == null || binding.receiver() || !previouslyConnected || !MirrorListener.allowed(this,pkg)
@@ -238,6 +282,7 @@ public final class MirrorService extends Service {
                 .put("app",label).put("title",title).put("body",body);
             outbox.remove(key);
             outbox.put(key,new QueuedNotification(pkg,message));
+            if (BuildConfig.DEBUG && session.isEmpty()) android.util.Log.d("MomoMirror","Notification queued during disconnect");
             if (outbox.size() > 32) outbox.remove(outbox.keySet().iterator().next());
             flushOutbox();
         } catch (Exception ignored) { }
@@ -253,7 +298,13 @@ public final class MirrorService extends Service {
         while (entries.hasNext()) {
             QueuedNotification item = entries.next();
             if (SystemClock.elapsedRealtime() - item.time <= 300000 && MirrorListener.allowed(this,item.source)) {
-                try { send(item.message.put("session",session).put("seq",++sequence)); }
+                if (session.equals(item.sentSession)) continue;
+                try {
+                    send(item.message.put("session",session).put("seq",++sequence));
+                    item.sentSession = session;
+                    if (BuildConfig.DEBUG) android.util.Log.d("MomoMirror","Notification submitted");
+                    if (receipts) continue;
+                }
                 catch (Exception closed) { socket.cancel(); return; }
             }
             entries.remove();
@@ -271,9 +322,11 @@ public final class MirrorService extends Service {
         getSystemService(NotificationManager.class).notify("momo-mirror",id.hashCode(),n);
     }
     private void shutdownLink() {
+        connected();
         binding = null; previouslyConnected = false; outbox.clear(); resetSocket(); handler.removeCallbacksAndMessages(null);
     }
     @Override public void onDestroy() {
+        unregisterReceiver(wakeReceiver);
         if (connectivity != null) connectivity.unregisterNetworkCallback(networks);
         shutdownLink(); live = null; network.dispatcher().executorService().shutdown();
         super.onDestroy();

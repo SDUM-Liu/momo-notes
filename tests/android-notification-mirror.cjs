@@ -74,11 +74,11 @@ async function dialogTap(label) {
   },'Missing native app picker entry: ' + label)
 }
 function post(text, local = false) {
-  shell('am','broadcast','--include-stopped-packages','-n',"'" + sample+'/'+sender+".MirrorSampleActivity$Poster'",'--es','sample',text,'--ez','local',String(local))
+  shell('am','broadcast','--receiver-foreground','--include-stopped-packages','-n',"'" + sample+'/'+sender+".MirrorSampleActivity$Poster'",'--es','sample',text,'--ez','local',String(local))
 }
 function received() {
-  const id = shell('cmd','notification','list').split(/\r?\n/).find(k => k.includes('|' + receiver + '|') && k.includes('|momo-mirror|'))
-  return id ? shell('cmd','notification','get', "'" + id + "'") : ''
+  const ids = shell('cmd','notification','list').split(/\r?\n/).filter(k => k.includes('|' + receiver + '|') && k.includes('|momo-mirror|'))
+  return ids.map(id=>shell('cmd','notification','get', "'" + id + "'")).join('\n')
 }
 function senderIndicator() {
   const id = shell('cmd','notification','list').split(/\r?\n/).find(k => k.includes('|' + sender + '|941|'))
@@ -127,7 +127,7 @@ async function main() {
     await until(() => received().includes('backgrounddelivery'),'Missing notification while both apps backgrounded')
     post('localonly',true); await delay(1500)
     assert(!received().includes('localonly'))
-    for (const pkg of [sender,receiver]) shell('dumpsys','deviceidle','whitelist','+'+pkg)
+    for (const pkg of [sender,receiver,sample]) shell('dumpsys','deviceidle','whitelist','+'+pkg)
     shell('dumpsys','battery','unplug')
     shell('input','keyevent','KEYCODE_SLEEP')
     try {
@@ -138,6 +138,10 @@ async function main() {
       const exited = once(net,'exit'); net.kill(); await exited
       await until(() => /中断|重试/.test(senderIndicator()),'Sender did not detect the lost relay')
       post('duringoutage')
+      await until(() => {
+        const id = shell('cmd','notification','list').split(/\r?\n/).find(k=>k.includes('|'+sample+'|'))
+        return id && shell('cmd','notification','get',"'"+id+"'").includes('duringoutage')
+      },'Source app did not publish the notification while idle')
       net = await relay()
       await until(() => received().includes('duringoutage'),'Missed queued notification after background reconnect',60000)
       assert.match(shell('dumpsys','power'),/mWakefulness=(Asleep|Dozing)/)
@@ -146,7 +150,7 @@ async function main() {
       shell('dumpsys','battery','reset')
       shell('input','keyevent','KEYCODE_WAKEUP')
       shell('wm','dismiss-keyguard')
-      for (const pkg of [sender,receiver]) shell('dumpsys','deviceidle','whitelist','-'+pkg)
+      for (const pkg of [sender,receiver,sample]) shell('dumpsys','deviceidle','whitelist','-'+pkg)
     }
     launch(sender); await a.openSettings()
     await a.click('mirror-apps')
@@ -163,6 +167,7 @@ async function main() {
         await ui.evaluate('window.Capacitor.Plugins.MomoMirror.state().then(({access,alerts,apps,role,running,status}) => ({access,alerts,apps,role,running,status,visible:!document.hidden,sync:!document.getElementById("sync-view").hidden}))').catch(() => ''))
     }
     console.error(shell('logcat','-b','crash','-d').slice(-4000))
+    console.error(shell('logcat','-d','-s','MomoMirror:D').slice(-4000))
     throw error
   } finally { a?.close(); b?.close(); net.kill() }
 }
