@@ -129,8 +129,10 @@ def check_docked_landscape():
     rotation = shell('wm', 'user-rotation').strip().split()
     orientation = shell('wm', 'get-ignore-orientation-request')
     ignore = re.search(r'\b(true|false)\b', orientation, re.I).group(1).lower()
+    fixed = shell('wm', 'fixed-to-user-rotation').strip()
     try:
         shell('wm', 'set-ignore-orientation-request', 'true')
+        shell('wm', 'fixed-to-user-rotation', 'enabled')
         shell('wm', 'user-rotation', 'lock', '1')
         def landscape():
             result = re.search(r'cur=(\d+)x(\d+)', shell('dumpsys','window','displays'))
@@ -151,6 +153,7 @@ def check_docked_landscape():
         raise
     finally:
         shell('wm', 'user-rotation', *rotation)
+        shell('wm', 'fixed-to-user-rotation', fixed)
         shell('wm', 'set-ignore-orientation-request', ignore)
 
 
