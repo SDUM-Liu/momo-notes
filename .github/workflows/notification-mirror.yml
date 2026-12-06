@@ -33,7 +33,7 @@ jobs:
           fixture="../tests/android-notification-source"
           mkdir -p "$RUNNER_TEMP/source/classes" "$RUNNER_TEMP/source/dex"
           javac --release 8 -cp "$api" -d "$RUNNER_TEMP/source/classes" "$fixture/MirrorSampleActivity.java"
-          "$sdk/d8" --lib "$api" --min-api 28 --output "$RUNNER_TEMP/source/dex" "$RUNNER_TEMP/source/classes/io/github/sdumliu/momonotes/MirrorSampleActivity.class"
+          "$sdk/d8" --lib "$api" --min-api 28 --output "$RUNNER_TEMP/source/dex" "$RUNNER_TEMP/source/classes/io/github/sdumliu/momonotes/"*.class
           "$sdk/aapt2" link -I "$api" --manifest "$fixture/AndroidManifest.xml" --min-sdk-version 28 --target-sdk-version 36 -o "$RUNNER_TEMP/source/base.apk"
           zip -jq "$RUNNER_TEMP/source/base.apk" "$RUNNER_TEMP/source/dex/classes.dex"
           "$sdk/zipalign" -f 4 "$RUNNER_TEMP/source/base.apk" "$RUNNER_TEMP/source.apk"

@@ -15,6 +15,14 @@ public final class MirrorListener extends NotificationListenerService {
     static boolean allowed(Context c,String pkg) {
         return c.getSharedPreferences("mirror-sources",MODE_PRIVATE).getStringSet("packages",java.util.Collections.emptySet()).contains(pkg);
     }
+    @Override public void onListenerDisconnected() {
+        super.onListenerDisconnected();
+        MirrorService service = MirrorService.live;
+        MirrorBinding binding = service == null ? null : service.currentBinding();
+        if (binding != null && !binding.receiver() && access(this)) {
+            requestRebind(new ComponentName(this,MirrorListener.class));
+        }
+    }
     private static String limit(CharSequence value, int n) {
         return value == null ? "" : value.subSequence(0,Math.min(value.length(),n)).toString();
     }

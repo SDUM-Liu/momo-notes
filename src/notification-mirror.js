@@ -50,6 +50,7 @@ export function wireNotificationMirror(api, showSync) {
       fingerprint = s.pending || ''
       status()
       el('alerts').hidden = s.alerts
+      el('background').hidden = s.backgroundAllowed !== false
       el('source').hidden = s.role === 'receive'
       el('access').hidden = s.access
       el('apps').textContent = s.defaultAll ? '选择共享应用（默认全选）' : '选择共享应用（已选 ' + s.apps + '）'
@@ -82,6 +83,7 @@ export function wireNotificationMirror(api, showSync) {
     else clearInvite()
   }
   action('alerts', () => mirror.enableAlerts())
+  action('background', () => mirror.allowBackground())
   action('access', () => mirror.openAccess())
   action('apps', () => mirror.chooseApps())
   action('scan', async () => {

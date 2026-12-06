@@ -74,11 +74,15 @@ async function dialogTap(label) {
   },'Missing native app picker entry: ' + label)
 }
 function post(text, local = false) {
-  shell('am','start','-W','-n',sample+'/'+sender+'.MirrorSampleActivity','--es','sample',text,'--ez','local',String(local))
+  shell('am','broadcast','--include-stopped-packages','-n',"'" + sample+'/'+sender+".MirrorSampleActivity$Poster'",'--es','sample',text,'--ez','local',String(local))
 }
 function received() {
   const id = shell('cmd','notification','list').split(/\r?\n/).find(k => k.includes('|' + receiver + '|') && k.includes('|momo-mirror|'))
   return id ? shell('cmd','notification','get', "'" + id + "'") : ''
+}
+function senderIndicator() {
+  const id = shell('cmd','notification','list').split(/\r?\n/).find(k => k.includes('|' + sender + '|941|'))
+  return id ? shell('cmd','notification','get',"'" + id + "'") : ''
 }
 async function relay() {
   const proc = spawn(process.execPath,[resolve('relay/server.mjs')],{env:{...process.env,PORT:'18877'}})
@@ -123,12 +127,27 @@ async function main() {
     await until(() => received().includes('backgrounddelivery'),'Missing notification while both apps backgrounded')
     post('localonly',true); await delay(1500)
     assert(!received().includes('localonly'))
-    const exited = once(net,'exit'); net.kill(); await exited
-    net = await relay()
-    await until(() => {
-      post('reconnected')
-      return received().includes('reconnected')
-    },'Could not reconnect in background',60000)
+    for (const pkg of [sender,receiver]) shell('dumpsys','deviceidle','whitelist','+'+pkg)
+    shell('dumpsys','battery','unplug')
+    shell('input','keyevent','KEYCODE_SLEEP')
+    try {
+      shell('dumpsys','deviceidle','force-idle')
+      assert.equal(shell('cmd','deviceidle','get','deep'),'IDLE')
+      post('asleep')
+      await until(() => received().includes('asleep'),'No delivery during screen-off Doze')
+      const exited = once(net,'exit'); net.kill(); await exited
+      await until(() => /中断|重试/.test(senderIndicator()),'Sender did not detect the lost relay')
+      post('duringoutage')
+      net = await relay()
+      await until(() => received().includes('duringoutage'),'Missed queued notification after background reconnect',60000)
+      assert.match(shell('dumpsys','power'),/mWakefulness=(Asleep|Dozing)/)
+    } finally {
+      shell('dumpsys','deviceidle','unforce')
+      shell('dumpsys','battery','reset')
+      shell('input','keyevent','KEYCODE_WAKEUP')
+      shell('wm','dismiss-keyguard')
+      for (const pkg of [sender,receiver]) shell('dumpsys','deviceidle','whitelist','-'+pkg)
+    }
     launch(sender); await a.openSettings()
     await a.click('mirror-apps')
     await dialogTap('A Momo QA'); await dialogTap('保存')

@@ -5,6 +5,8 @@ import android.app.NotificationManager;
 import android.content.*;
 import android.content.pm.*;
 import android.os.Build;
+import android.os.PowerManager;
+import android.net.Uri;
 import android.provider.Settings;
 import androidx.appcompat.app.AlertDialog;
 import com.getcapacitor.*;
@@ -35,6 +37,7 @@ public final class MomoMirrorPlugin extends Plugin {
             if (!running) b = MirrorBinding.load(getContext());
             Set<String> selected = savedSources();
             JSObject o = new JSObject().put("access",MirrorListener.access(getContext())).put("alerts",alerts())
+                .put("backgroundAllowed",getContext().getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getContext().getPackageName()))
                 .put("defaultAll",selected == null).put("apps",selected == null ? 0 : selected.size())
                 .put("role",b == null ? "" : b.role);
             if (b != null) {
@@ -67,6 +70,17 @@ public final class MomoMirrorPlugin extends Plugin {
     }
     @PluginMethod public void openAccess(PluginCall call) {
         ui(call,() -> { getActivity().startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); call.resolve(); });
+    }
+    @PluginMethod public void allowBackground(PluginCall call) {
+        ui(call,() -> {
+            Uri pkg = Uri.parse("package:" + getContext().getPackageName());
+            try {
+                getActivity().startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,pkg));
+            } catch (ActivityNotFoundException missing) {
+                getActivity().startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,pkg));
+            }
+            call.resolve();
+        });
     }
     private SharedPreferences sourcePrefs() {
         return getContext().getSharedPreferences("mirror-sources",Context.MODE_PRIVATE);

@@ -2,8 +2,12 @@ package io.github.sdumliu.momonotes;
 
 import android.app.*;
 import android.content.*;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.*;
 import androidx.core.app.NotificationCompat;
+import java.util.LinkedHashMap;
+import java.util.Iterator;
 import java.util.concurrent.TimeUnit;
 import javax.crypto.SecretKey;
 import okhttp3.*;
@@ -22,8 +26,37 @@ public final class MirrorService extends Service {
     private long backoff = 1500, sequence;
     private String peer = "", senderKey = "", challenge = "", session = "";
     private SecretKey transportKey;
+    private boolean previouslyConnected;
+    private final LinkedHashMap<String,QueuedNotification> outbox = new LinkedHashMap<>();
+    private static final class QueuedNotification {
+        final String source;
+        final JSONObject message;
+        final long time = SystemClock.elapsedRealtime();
+        QueuedNotification(String source, JSONObject message) { this.source = source; this.message = message; }
+    }
     String status = "正在连接通知服务", pending = "";
     private final Runnable retry = this::connect;
+    private final Runnable helloRetry = this::sendHello;
+    private ConnectivityManager connectivity;
+    private Network activeNetwork;
+    private final ConnectivityManager.NetworkCallback networks = new ConnectivityManager.NetworkCallback() {
+        @Override public void onAvailable(Network next) {
+            if (next.equals(activeNetwork)) return;
+            activeNetwork = next;
+            resetSocket();
+            backoff = 1500;
+            connect();
+        }
+        @Override public void onLost(Network old) {
+            if (!old.equals(activeNetwork)) return;
+            activeNetwork = null;
+            resetSocket();
+            if (binding != null) state("网络已断开，联网后会自动恢复通知互联");
+        }
+        @Override public void onBlockedStatusChanged(Network n, boolean blocked) {
+            if (!blocked && n.equals(activeNetwork) && socket == null) connect();
+        }
+    };
 
     static void start(Context c) { c.startForegroundService(new Intent(c, MirrorService.class)); }
     static void unpair(Context c) {
@@ -60,6 +93,12 @@ public final class MirrorService extends Service {
             if (binding == null || !getSystemService(NotificationManager.class).areNotificationsEnabled()) {
                 stopSelf(); return START_NOT_STICKY;
             }
+            if (connectivity == null) {
+                ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+                activeNetwork = manager.getActiveNetwork();
+                manager.registerDefaultNetworkCallback(networks,handler);
+                connectivity = manager;
+            }
             if (socket == null) connect();
             return START_STICKY;
         } catch (Exception e) { stopSelf(); return START_NOT_STICKY; }
@@ -68,7 +107,23 @@ public final class MirrorService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     private void clearSession() {
+        handler.removeCallbacks(helloRetry);
         peer = senderKey = challenge = session = pending = ""; transportKey = null; sequence = 0;
+    }
+    private void resetSocket() {
+        handler.removeCallbacks(retry);
+        WebSocket old = socket;
+        socket = null;
+        clearSession();
+        if (old != null) old.cancel();
+    }
+    private void sendHello() {
+        handler.removeCallbacks(helloRetry);
+        if (socket == null || challenge.isEmpty() || !session.isEmpty()) return;
+        try {
+            send(new JSONObject().put("type","hello").put("challenge",challenge));
+        } catch (Exception e) { socket.cancel(); return; }
+        handler.postDelayed(helloRetry,15000);
     }
     private void connect() {
         if (binding == null || socket != null) return;
@@ -110,7 +165,7 @@ public final class MirrorService extends Service {
             binding.receiver() ? "receiver" : "sender",data.toString()));
         JSONObject frame = new JSONObject().put("kind","data").put("packet",packet.toString());
         if (binding.receiver()) frame.put("peer",peer);
-        if (socket != null) socket.send(frame.toString());
+        if (socket == null || !socket.send(frame.toString())) throw new java.io.IOException("Connection closed");
     }
     private void handle(String text) {
         try {
@@ -121,7 +176,7 @@ public final class MirrorService extends Service {
                 if (binding.receiver()) { state("已上线，等待发送手机连接"); return; }
                 transportKey = MirrorKeys.channel(binding.ownPrivate,binding.remote);
                 challenge = MirrorKeys.encode(MirrorKeys.random(24));
-                send(new JSONObject().put("type","hello").put("challenge",challenge));
+                sendHello();
                 state("配对请求已发送，请在接收手机核对校验码并点「两端校验码一致，允许配对」"); return;
             }
             String from = frame.optString("peer");
@@ -142,10 +197,15 @@ public final class MirrorService extends Service {
                 peer = from; senderKey = pub; challenge = nonce; transportKey = key;
                 if (!binding.remote.isEmpty()) acknowledge();
                 else { pending = fingerprint(pub); state("请打开设备同步，核对两端校验码"); }
+            } else if (binding.receiver() && type.equals("hello") && from.equals(peer) && !session.isEmpty()
+                    && challenge.equals(data.optString("challenge"))) {
+                sendAcknowledgement();
             } else if (!binding.receiver() && type.equals("ack") && challenge.equals(data.getString("challenge")) && session.isEmpty()) {
                 String nonce = data.getString("session");
                 if (!nonce.matches("[A-Za-z0-9_-]{32}")) return;
+                handler.removeCallbacks(helloRetry);
                 session = nonce; state("已连接，正在共享所选应用的新通知");
+                previouslyConnected = true; flushOutbox();
             } else if (binding.receiver() && !binding.remote.isEmpty() && type.equals("message") && !session.isEmpty()
                     && session.equals(data.getString("session")) && data.getLong("seq") > sequence) {
                 sequence = data.getLong("seq"); display(data);
@@ -161,18 +221,43 @@ public final class MirrorService extends Service {
     }
     private void acknowledge() throws Exception {
         session = MirrorKeys.encode(MirrorKeys.random(24)); sequence = 0;
-        send(new JSONObject().put("type","ack").put("session",session).put("challenge",challenge));
+        sendAcknowledgement();
         state("已连接，正在接收另一台手机的新通知");
     }
+    private void sendAcknowledgement() throws Exception {
+        send(new JSONObject().put("type","ack").put("session",session).put("challenge",challenge));
+    }
     void forward(String pkg, String id, String label, String title, String body) {
-        if (binding == null || binding.receiver() || session.isEmpty() || socket == null || !MirrorListener.allowed(this,pkg)
+        if (binding == null || binding.receiver() || !previouslyConnected || !MirrorListener.allowed(this,pkg)
                 || !MirrorListener.access(this)) return;
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (!nm.areNotificationsEnabled() || nm.getNotificationChannel(STATUS).getImportance() == NotificationManager.IMPORTANCE_NONE) return;
         try {
-            send(new JSONObject().put("type","message").put("session",session).put("seq",++sequence)
-                .put("id",MirrorKeys.hash(id)).put("app",label).put("title",title).put("body",body));
+            String key = MirrorKeys.hash(id);
+            JSONObject message = new JSONObject().put("type","message").put("id",key)
+                .put("app",label).put("title",title).put("body",body);
+            outbox.remove(key);
+            outbox.put(key,new QueuedNotification(pkg,message));
+            if (outbox.size() > 32) outbox.remove(outbox.keySet().iterator().next());
+            flushOutbox();
         } catch (Exception ignored) { }
+    }
+    private void flushOutbox() {
+        if (session.isEmpty() || socket == null) return;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (!MirrorListener.access(this) || !nm.areNotificationsEnabled()
+                || nm.getNotificationChannel(STATUS).getImportance() == NotificationManager.IMPORTANCE_NONE) {
+            outbox.clear(); return;
+        }
+        Iterator<QueuedNotification> entries = outbox.values().iterator();
+        while (entries.hasNext()) {
+            QueuedNotification item = entries.next();
+            if (SystemClock.elapsedRealtime() - item.time <= 300000 && MirrorListener.allowed(this,item.source)) {
+                try { send(item.message.put("session",session).put("seq",++sequence)); }
+                catch (Exception closed) { socket.cancel(); return; }
+            }
+            entries.remove();
+        }
     }
     private void display(JSONObject data) throws Exception {
         String id = data.getString("id");
@@ -186,10 +271,10 @@ public final class MirrorService extends Service {
         getSystemService(NotificationManager.class).notify("momo-mirror",id.hashCode(),n);
     }
     private void shutdownLink() {
-        binding = null; clearSession(); handler.removeCallbacksAndMessages(null);
-        WebSocket old = socket; socket = null; if (old != null) old.cancel();
+        binding = null; previouslyConnected = false; outbox.clear(); resetSocket(); handler.removeCallbacksAndMessages(null);
     }
     @Override public void onDestroy() {
+        if (connectivity != null) connectivity.unregisterNetworkCallback(networks);
         shutdownLink(); live = null; network.dispatcher().executorService().shutdown();
         super.onDestroy();
     }
