@@ -126,11 +126,11 @@ def check_docked_landscape():
     box = wait_for(docked, bool, 'Dragging to the edge did not enter compact mode')
     shell('input', 'tap', str((box[0] + box[2]) // 2), str((box[1] + box[3]) // 2))
     wait_for(windows, floating_note, 'Docked pet did not open the editor')
-    rotation = shell('settings', 'get', 'system', 'user_rotation').strip()
-    automatic = shell('settings', 'get', 'system', 'accelerometer_rotation').strip()
+    rotation = shell('wm', 'user-rotation').strip().split()
+    ignore = shell('wm', 'get-ignore-orientation-request').strip().split()[-1]
     try:
-        shell('settings', 'put', 'system', 'accelerometer_rotation', '0')
-        shell('settings', 'put', 'system', 'user_rotation', '1')
+        shell('wm', 'set-ignore-orientation-request', 'true')
+        shell('wm', 'user-rotation', 'lock', '1')
         def landscape():
             result = re.search(r'cur=(\d+)x(\d+)', shell('dumpsys','window','displays'))
             return result and int(result[1]) > int(result[2])
@@ -139,18 +139,18 @@ def check_docked_landscape():
             if attempt:
                 box = frame_of(wait_for(pet, bool, 'Missing landscape pet'))
                 shell('input', 'tap', str((box[0] + box[2]) // 2), str((box[1] + box[3]) // 2))
-            note = wait_for(windows, floating_note, 'Missing landscape note')
-            l, t, r, b = frame_of(note[0])
-            density = int(re.findall(r'density:\s*(\d+)', shell('wm', 'density'))[-1]) / 160
-            shell('input', 'tap', str(r - round(30 * density)), str(t + round(23 * density)))
+            wait_for(windows, floating_note, 'Missing landscape note')
+            click('桃桃桌宠，返回或收起便签')
             wait_for(pet, bool, 'Landscape perched pet did not close the editor')
         print('PASS mobile edge docking and native pet close after rotation and landscape opening')
+    except Exception:
+        (OUTPUT / 'landscape-windows.txt').write_text(shell('dumpsys', 'window'), encoding='utf-8')
+        (OUTPUT / 'landscape-ui.xml').write_bytes(ET.tostring(hierarchy(), encoding='utf-8'))
+        (OUTPUT / 'landscape.png').write_bytes(subprocess.check_output(['adb', 'exec-out', 'screencap', '-p']))
+        raise
     finally:
-        for k,v in [('user_rotation',rotation),('accelerometer_rotation',automatic)]:
-            if v == 'null':
-                shell('settings','delete','system',k)
-            else:
-                shell('settings','put','system',k,v)
+        shell('wm', 'user-rotation', *rotation)
+        shell('wm', 'set-ignore-orientation-request', ignore)
 
 
 def main(apk):
