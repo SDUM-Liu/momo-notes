@@ -33,8 +33,10 @@ public final class MomoMirrorPlugin extends Plugin {
             MirrorBinding b = live == null ? null : live.currentBinding();
             boolean running = b != null;
             if (!running) b = MirrorBinding.load(getContext());
+            Set<String> selected = savedSources();
             JSObject o = new JSObject().put("access",MirrorListener.access(getContext())).put("alerts",alerts())
-                .put("apps",sources().size()).put("role",b == null ? "" : b.role);
+                .put("defaultAll",selected == null).put("apps",selected == null ? 0 : selected.size())
+                .put("role",b == null ? "" : b.role);
             if (b != null) {
                 o.put("code",b.code()).put("fingerprint",b.receiver() ? "" : MirrorService.fingerprint(b.ownPublic));
                 String status = running ? live.status : "已保存配对信息，可恢复后台连接";
@@ -66,31 +68,36 @@ public final class MomoMirrorPlugin extends Plugin {
     @PluginMethod public void openAccess(PluginCall call) {
         ui(call,() -> { getActivity().startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); call.resolve(); });
     }
-    private Set<String> sources() {
-        return getContext().getSharedPreferences("mirror-sources",Context.MODE_PRIVATE)
-            .getStringSet("packages",Collections.emptySet());
+    private SharedPreferences sourcePrefs() {
+        return getContext().getSharedPreferences("mirror-sources",Context.MODE_PRIVATE);
+    }
+    private Set<String> savedSources() { return sourcePrefs().getStringSet("packages",null); }
+    private List<ResolveInfo> launcherApps() {
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> apps = new ArrayList<>(getContext().getPackageManager().queryIntentActivities(home,0));
+        apps.removeIf(item -> getContext().getPackageName().equals(item.activityInfo.packageName));
+        return apps;
     }
     @PluginMethod public void chooseApps(PluginCall call) {
         ui(call,() -> {
             PackageManager pm = getContext().getPackageManager();
-            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-            List<ResolveInfo> apps = pm.queryIntentActivities(home,0);
+            List<ResolveInfo> apps = launcherApps();
             apps.sort(new ResolveInfo.DisplayNameComparator(pm));
-            Set<String> chosen = new HashSet<>(sources());
+            Set<String> saved = savedSources();
             List<String> names = new ArrayList<>(), packages = new ArrayList<>();
             for (ResolveInfo item : apps) {
                 String pkg = item.activityInfo.packageName;
-                if (pkg.equals(getContext().getPackageName()) || packages.contains(pkg)) continue;
+                if (packages.contains(pkg)) continue;
                 names.add(item.loadLabel(pm).toString()); packages.add(pkg);
             }
             boolean[] selected = new boolean[names.size()];
-            for (int i=0;i<selected.length;i++) selected[i]=chosen.contains(packages.get(i));
+            for (int i=0;i<selected.length;i++) selected[i]=saved == null || saved.contains(packages.get(i));
             new AlertDialog.Builder(getActivity()).setTitle("允许共享通知的应用")
                 .setMultiChoiceItems(names.toArray(new String[0]),selected,(d,i,on) -> selected[i]=on)
                 .setPositiveButton("保存",(d,w) -> {
-                    chosen.clear();
+                    Set<String> chosen = new HashSet<>();
                     for (int i=0;i<selected.length;i++) if (selected[i]) chosen.add(packages.get(i));
-                    getContext().getSharedPreferences("mirror-sources",Context.MODE_PRIVATE).edit().putStringSet("packages",chosen).apply();
+                    sourcePrefs().edit().putStringSet("packages",chosen).apply();
                     call.resolve();
                 }).setNegativeButton("取消",(d,w) -> call.resolve()).setOnCancelListener(d -> call.resolve()).show();
         });
@@ -109,8 +116,18 @@ public final class MomoMirrorPlugin extends Plugin {
             }
             if (!b.receiver() && !MirrorListener.access(getContext()))
                 throw new IllegalStateException("请开启发送端通知使用权，返回后再点共享。");
-            if (!b.receiver() && sources().isEmpty())
-                throw new IllegalStateException("请点「选择共享应用」，至少选中一个应用并保存，再点共享。");
+            if (!b.receiver()) {
+                Set<String> selected = savedSources();
+                if (selected == null) {
+                    // Freeze the visible selection when sharing starts. Later installs require opt-in.
+                    selected = new HashSet<>();
+                    for (ResolveInfo app : launcherApps()) selected.add(app.activityInfo.packageName);
+                    if (selected.isEmpty()) throw new IllegalStateException("系统没有列出可共享通知的应用。");
+                    sourcePrefs().edit().putStringSet("packages",selected).apply();
+                } else if (selected.isEmpty()) {
+                    throw new IllegalStateException("请点「选择共享应用」，至少选中一个应用并保存，再点共享。");
+                }
+            }
             b.save(getContext()); MirrorService.start(getContext()); call.resolve();
         });
     }

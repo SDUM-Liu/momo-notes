@@ -17,7 +17,7 @@ export function wireNotificationMirror(api, showSync) {
     else if (!validCode.test(code)) text = '配对码不完整，请扫描接收手机在「手机通知互联」生成的二维码。'
     else if (state && !state.alerts) text = '已识别通知配对码，请先允许桃桃显示通知。'
     else if (state && !state.access) text = '已识别通知配对码，请开启发送端通知使用权。'
-    else if (state && !state.apps) text = '已识别通知配对码，请至少选择一个要共享的应用。'
+    else if (state && !state.apps && !state.defaultAll) text = '已识别通知配对码，请至少选择一个要共享的应用。'
     else text = '已识别通知配对码，点「共享所选应用的新通知」发起配对。'
     const proof = fingerprint || state?.fingerprint
     el('status').textContent = proof ? text + ' · 校验码 ' + proof : text
@@ -52,7 +52,7 @@ export function wireNotificationMirror(api, showSync) {
       el('alerts').hidden = s.alerts
       el('source').hidden = s.role === 'receive'
       el('access').hidden = s.access
-      el('apps').textContent = '选择共享应用（已选 ' + s.apps + '）'
+      el('apps').textContent = s.defaultAll ? '选择共享应用（默认全选）' : '选择共享应用（已选 ' + s.apps + '）'
       el('setup').hidden = Boolean(s.role)
       el('scan').hidden = !api.liveScan
       el('resume').hidden = !s.role || s.running
