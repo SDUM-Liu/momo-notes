@@ -127,7 +127,8 @@ def check_docked_landscape():
     shell('input', 'tap', str((box[0] + box[2]) // 2), str((box[1] + box[3]) // 2))
     wait_for(windows, floating_note, 'Docked pet did not open the editor')
     rotation = shell('wm', 'user-rotation').strip().split()
-    ignore = shell('wm', 'get-ignore-orientation-request').strip().split()[-1]
+    orientation = shell('wm', 'get-ignore-orientation-request')
+    ignore = re.search(r'\b(true|false)\b', orientation, re.I).group(1).lower()
     try:
         shell('wm', 'set-ignore-orientation-request', 'true')
         shell('wm', 'user-rotation', 'lock', '1')
