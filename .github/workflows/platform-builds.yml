@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      intel_mac:
+        description: Cross-build Apple targets on Intel if hosted ARM runners are unavailable
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,7 +35,7 @@ jobs:
               release/*.AppImage
               release/latest-linux.yml
           - name: macOS-arm64
-            runner: macos-15
+            runner: ${{ inputs.intel_mac && 'macos-15-intel' || 'macos-15' }}
             command: npm run dist:mac:preview -- --arm64
             files: |
               release/*.dmg
@@ -77,6 +82,9 @@ jobs:
       - run: ${{ matrix.command }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Verify cross-built Mac architecture
+        if: inputs.intel_mac && matrix.name == 'macOS-arm64'
+        run: lipo "release/mac-arm64/Momo Notes.app/Contents/MacOS/Momo Notes" -verify_arch arm64
       - name: Install and launch release packages on Ubuntu 22.04
         if: matrix.name == 'Ubuntu-x64'
         run: |
@@ -145,7 +153,7 @@ jobs:
 
   ios:
     name: iOS · simulator
-    runs-on: macos-15
+    runs-on: ${{ inputs.intel_mac && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -158,7 +166,8 @@ jobs:
       - run: |
           version=$(node -p 'require("./package.json").version')
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator \
-            -derivedDataPath ios/build MARKETING_VERSION="$version" CODE_SIGNING_ALLOWED=NO build
+            -derivedDataPath ios/build MARKETING_VERSION="$version" CODE_SIGNING_ALLOWED=NO ${{ inputs.intel_mac && 'ONLY_ACTIVE_ARCH=NO' || '' }} build
+          lipo ios/build/Build/Products/Debug-iphonesimulator/App.app/App -verify_arch arm64
           ditto -c -k --keepParent ios/build/Build/Products/Debug-iphonesimulator/App.app ios/Momo-Notes-iOS-Simulator.zip
       - uses: actions/upload-artifact@v4
         with:
