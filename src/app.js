@@ -93,8 +93,10 @@ const visited = new Map()
 let editGeneration = 0
 let readOnly = false
 let retryOnUnlock = false
-let composingEdit = false
+let compositionBase
+let restoreEditorFocus = false
 let pendingNoteChange
+const composing = () => Boolean(compositionBase || editor?.view.composing)
 let privateStore, ordinaryPage, privateTimer, drive, switchingBook = false
 let privateArchive = false
 let pendingDriveSave = Promise.resolve()
@@ -157,7 +159,8 @@ function resetPageContext() {
   $('drive-import-detail').textContent = ''
   privateArchive = false
   finishPicker()
-  composingEdit = followNewDay = retryOnUnlock = previousSaveError = false
+  restoreEditorFocus = followNewDay = retryOnUnlock = previousSaveError = false
+  compositionBase = undefined
   pendingNoteChange = undefined; currentDate = undefined
   visited.clear(); revisions.clear()
   $('dates').replaceChildren()
@@ -273,7 +276,7 @@ function showView(next) {
   $('category-form').hidden = true
   mascotLabel()
   if (next === 'browser') sendBrowserViewport()
-  if (!privateStore && next === 'note' && followNewDay && !editor.view.composing) void loadNote()
+  if (!privateStore && next === 'note' && followNewDay && !composing()) void loadNote()
 }
 
 function drawState(value) {
@@ -346,10 +349,18 @@ function markCategory() {
 }
 
 function setReadOnly(value) {
+  // Changing contenteditable cancels an active Windows IME candidate. The
+  // store still enforces the lease; apply its latest state after compositionend.
+  if (!privateStore && currentDate && composing()) return
   const wasLocked = readOnly
   readOnly = Boolean(value)
   if (wasLocked === readOnly) return
+  if (readOnly) restoreEditorFocus = !api.mobile && editor.view.hasFocus()
   editor?.setEditable(!readOnly, false)
+  if (!readOnly && restoreEditorFocus) {
+    restoreEditorFocus = false
+    if (document.activeElement === document.body && view === 'note' && state.mode === 'note') editor.view.focus()
+  }
   $('note-locked').hidden = !readOnly
   for (const button of document.querySelectorAll('#new-category, #category-form button[type=submit], .toolbar button')) {
     button.disabled = readOnly
@@ -359,9 +370,10 @@ function setReadOnly(value) {
     $('link-form').hidden = true
     $('table-menu').hidden = true
   }
-  if (wasLocked && !readOnly && retryOnUnlock && currentDate) {
+  if (!readOnly && retryOnUnlock && currentDate) {
     retryOnUnlock = false
     saveDocument(editor.getJSON())
+    if (followNewDay && view === 'note') void loadNote()
   }
 }
 
@@ -395,6 +407,12 @@ function saveDocument(doc) {
   const selected = category
   const key = noteKey(selected, date)
   const generation = ++editGeneration
+  if (readOnly && !privateStore) {
+    retryOnUnlock = true
+    noteStatus('正在同步，完成后自动保存')
+    return
+  }
+  retryOnUnlock = false
   noteStatus('保存中…')
   const store = noteStore()
   saveQueue = saveQueue.then(() => store.saveNote(date, doc, selected, revisions.get(key) ?? null)).then(saved => {
@@ -402,15 +420,15 @@ function saveDocument(doc) {
     const merged = JSON.stringify(saved.doc) !== JSON.stringify(doc)
     previousSaveError = false
     const active = date === currentDate && selected === category && generation === editGeneration
-    if (!merged || (active && !editor.view.composing)) revisions.set(key, saved.rev)
+    if (!merged || (active && !composing())) revisions.set(key, saved.rev)
     if (!active) return
-    if (merged && !editor.view.composing) {
+    if (merged && !composing()) {
       editor.commands.setContent(saved.doc, { emitUpdate: false })
       drawProgress()
     }
     noteStatus('已保存')
   }).catch(error => {
-    if (store !== noteStore()) return
+    if (store !== noteStore() || generation !== editGeneration) return
     previousSaveError = true
     const message = errorMessage(error)
     retryOnUnlock = /同步中|正在同步|主机未连接/.test(message)
@@ -421,11 +439,10 @@ function saveDocument(doc) {
 
 async function saveBeforeSwitch() {
   await drive?.flush()
-  if (composingEdit && editor && currentDate) {
-    composingEdit = false
-    saveDocument(editor.getJSON())
-  }
+  if (compositionBase && !editor.view.composing) await new Promise(resolve => setTimeout(resolve, 0))
+  if (!privateStore && composing()) throw new Error('请先完成输入法选字')
   await saveQueue
+  if (readOnly && retryOnUnlock) throw new Error('正在同步，完成后自动保存')
   if (previousSaveError && editor && currentDate) {
     saveDocument(editor.getJSON())
     await saveQueue
@@ -1443,8 +1460,7 @@ function createEditor() {
     onUpdate: ({ editor }) => {
       drawProgress()
       if (!currentDate) return
-      composingEdit = !privateStore && api.mobile && editor.view.composing
-      if (!composingEdit) saveDocument(editor.getJSON())
+      if (privateStore || !composing()) saveDocument(editor.getJSON())
     },
     onSelectionUpdate: () => { if (editor) drawProgress() },
   })
@@ -1467,7 +1483,8 @@ async function init() {
     if (change.profileChanged) {
       if (privateStore) void endPrivatePages(true)
       if ($('book-dialog').open) $('book-dialog').close()
-      composingEdit = false
+      restoreEditorFocus = false
+      compositionBase = undefined
       pendingNoteChange = undefined
       ++profileRevision
       ++editGeneration
@@ -1511,6 +1528,8 @@ async function init() {
       return
     }
     if (!currentDate || change.key !== noteKey(category, currentDate)) return
+    if (composing()) { pendingNoteChange = change; return }
+    if (retryOnUnlock) return
     if (change.removed) {
       currentDate = undefined
       void loadNote(undefined, category, false)
@@ -1518,12 +1537,11 @@ async function init() {
     }
     const generation = editGeneration
     const request = pageRequest
-    if (editor.view.composing) { pendingNoteChange = change; return }
     await saveQueue
     if (privateStore) return
     const page = await api.openNote(currentDate, category).catch(() => null)
     if (privateStore || !page || previousSaveError || generation !== editGeneration || request !== pageRequest) return
-    if (editor.view.composing) { pendingNoteChange = change; return }
+    if (composing()) { pendingNoteChange = change; return }
     revisions.set(change.key, page.rev)
     if (JSON.stringify(editor.getJSON()) !== JSON.stringify(page.doc)) {
       editor.commands.setContent(page.doc, { emitUpdate: false })
@@ -1531,17 +1549,25 @@ async function init() {
     }
   }
   api.onNotes(reflectChange)
+  document.addEventListener('pointerdown', () => { restoreEditorFocus = false }, true)
+  $('editor').addEventListener('compositionstart', () => {
+    // ProseMirror documents are immutable. Keep the original until the last
+    // input transaction so cancelling preedit doesn't write an obsolete page.
+    if (!privateStore && currentDate) compositionBase ??= editor.state.doc
+  }, true)
   $('editor').addEventListener('compositionend', () => {
-    const date = currentDate, selected = category, profile = profileRevision, store = noteStore()
+    const base = compositionBase
+    if (!base) return
     setTimeout(() => {
-      if (store !== noteStore() || editor.view.composing || profile !== profileRevision || date !== currentDate || selected !== category) return
-      if (composingEdit && currentDate) {
-        composingEdit = false
-        saveDocument(editor.getJSON())
-      }
+      if (base !== compositionBase || editor.view.composing) return
+      const dirty = !base.eq(editor.state.doc) || retryOnUnlock
+      compositionBase = undefined
+      setReadOnly(state.locked)
+      if (dirty && currentDate) saveDocument(editor.getJSON())
       const change = pendingNoteChange
       pendingNoteChange = undefined
-      if (change) void reflectChange(change)
+      if (change && !dirty) void reflectChange(change)
+      if (!retryOnUnlock && view === 'note' && followNewDay) void loadNote()
     }, 0)
   })
   api.onSync?.(drawSync)
@@ -1552,11 +1578,7 @@ async function init() {
     today = next
     if (!followNewDay || view !== 'note') {
       if (currentDate) drawDate()
-    } else if (editor.view.composing) {
-      editor.view.dom.addEventListener('compositionend', () => {
-        if (!privateStore && view === 'note' && followNewDay) void loadNote()
-      }, { once: true })
-    } else {
+    } else if (!composing()) {
       void loadNote()
     }
   })
